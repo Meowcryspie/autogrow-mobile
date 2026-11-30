@@ -37,7 +37,6 @@ interface FarmsHomeViewProps {
   statusBadgeColor: string;
   statusBadgeBg: string;
   onOpenFarm: (farmId: string) => void;
-  onOpenAddFarm: () => void;
   onRenameFarm: (
     farmId: string,
     updates: { name: string; location: string; crop: string }
@@ -53,7 +52,6 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
   statusBadgeColor,
   statusBadgeBg,
   onOpenFarm,
-  onOpenAddFarm,
   onRenameFarm,
   onDeleteFarm,
 }) => {
@@ -120,15 +118,6 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
           </Text>
         </View>
       </View>
-
-      <TouchableOpacity
-        style={styles.primaryEmeraldBtn}
-        onPress={onOpenAddFarm}
-        activeOpacity={0.85}
-      >
-        <Plus size={16} color="#FFFFFF" />
-        <Text style={styles.primaryDarkBtnText}>Add Farm / Place</Text>
-      </TouchableOpacity>
 
       <View style={styles.kpiRow3}>
         <View style={styles.kpiCard}>
@@ -294,6 +283,8 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
 
 interface FacilitiesListViewProps {
   farm: FarmEstate;
+  showNewFacForm: boolean;
+  onCloseNewFacForm: () => void;
   onOpenFacility: (facilityId: string) => void;
   onAddFacility: (
     farmId: string,
@@ -312,12 +303,13 @@ interface FacilitiesListViewProps {
 
 export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
   farm,
+  showNewFacForm,
+  onCloseNewFacForm,
   onOpenFacility,
   onAddFacility,
   onRenameFacility,
   onDeleteFacility,
 }) => {
-  const [showNewFacForm, setShowNewFacForm] = useState(false);
   const [facName, setFacName] = useState('');
   const [facCrop, setFacCrop] = useState(farm.crop);
   const [facType, setFacType] = useState<FacilityType>('greenhouse');
@@ -346,7 +338,7 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
       return;
     }
     setFacName('');
-    setShowNewFacForm(false);
+    onCloseNewFacForm();
   };
 
   const startEditFac = (fac: FacilityNode) => {
@@ -402,15 +394,6 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
           Controllers
         </Text>
       </View>
-
-      <TouchableOpacity
-        style={styles.primaryEmeraldBtn}
-        onPress={() => setShowNewFacForm((v) => !v)}
-        activeOpacity={0.85}
-      >
-        <Plus size={15} color="#FFFFFF" />
-        <Text style={styles.primaryDarkBtnText}>Add Facility</Text>
-      </TouchableOpacity>
 
       {showNewFacForm && (
         <View style={styles.whiteCard}>
@@ -585,7 +568,6 @@ interface ControllersListViewProps {
   facility: FacilityNode;
   selectedControllerId: string;
   onSelectController: (controllerId: string) => void;
-  onOpenLinkController: () => void;
   onRenameController: (
     farmId: string,
     facilityId: string,
@@ -604,7 +586,6 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
   facility,
   selectedControllerId,
   onSelectController,
-  onOpenLinkController,
   onRenameController,
   onDeleteController,
 }) => {
@@ -658,16 +639,17 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
         </Text>
       </View>
 
-      <TouchableOpacity
-        style={styles.primaryDarkBtn}
-        onPress={onOpenLinkController}
-        activeOpacity={0.85}
-      >
-        <QrCode size={15} color="#34D399" />
-        <Text style={styles.primaryDarkBtnText}>
-          Scan QR / Link Controller (IntelliLink)
-        </Text>
-      </TouchableOpacity>
+      {facility.controllers.length === 0 && (
+        <View style={[styles.whiteCard, { alignItems: 'center', paddingVertical: 20 }]}>
+          <QrCode size={22} color="#15803D" />
+          <Text style={{ fontSize: 13, fontWeight: '700', color: '#111827', marginTop: 6 }}>
+            No Controllers Linked Yet
+          </Text>
+          <Text style={[styles.mutedSmall, { textAlign: 'center', marginTop: 2 }]}>
+            Tap + at the bottom-right to scan a hardware QR sticker or link an IntelliLink box.
+          </Text>
+        </View>
+      )}
 
       {facility.controllers.map((ctrl) => {
         const isAttn = ctrl.status === 'ATTENTION';

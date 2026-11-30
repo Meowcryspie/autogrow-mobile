@@ -6,7 +6,6 @@ import {
   CircleCheck,
   Cpu,
   Pencil,
-  Plus,
   ShieldCheck,
   Sliders,
   Trash2,
@@ -37,6 +36,8 @@ import { mobileStyles as styles } from '../styles/mobileStyles';
 interface DeviceHubViewProps {
   farms: FarmEstate[];
   gateways: IntelliLinkGateway[];
+  showAddGw: boolean;
+  onCloseAddGw: () => void;
   onInspectController: (
     farmId: string,
     facilityId: string,
@@ -53,12 +54,13 @@ interface DeviceHubViewProps {
 export const DeviceHubView: React.FC<DeviceHubViewProps> = ({
   farms,
   gateways,
+  showAddGw,
+  onCloseAddGw,
   onInspectController,
   onAddGateway,
   onRenameGateway,
   onDeleteGateway,
 }) => {
-  const [showAddGw, setShowAddGw] = useState(false);
   const [gwId, setGwId] = useState('');
   const [gwName, setGwName] = useState('');
   const [gwIp, setGwIp] = useState('192.168.10.2');
@@ -85,7 +87,7 @@ export const DeviceHubView: React.FC<DeviceHubViewProps> = ({
     }
     setGwId('');
     setGwName('');
-    setShowAddGw(false);
+    onCloseAddGw();
   };
 
   return (
@@ -103,14 +105,6 @@ export const DeviceHubView: React.FC<DeviceHubViewProps> = ({
           </Text>
         </View>
       </View>
-
-      <TouchableOpacity
-        style={styles.primaryEmeraldBtn}
-        onPress={() => setShowAddGw((v) => !v)}
-      >
-        <Plus size={15} color="#FFFFFF" />
-        <Text style={styles.primaryDarkBtnText}>Add IntelliLink Gateway</Text>
-      </TouchableOpacity>
 
       {showAddGw && (
         <View style={styles.whiteCard}>
@@ -341,6 +335,8 @@ export const DeviceHubView: React.FC<DeviceHubViewProps> = ({
 interface YieldTabViewProps {
   farms: FarmEstate[];
   batches: YieldBatchRecord[];
+  showRecorder: boolean;
+  onCloseRecorder: () => void;
   onAddBatch: (input: RecordHarvestInput) => { ok: true } | { ok: false; error: string };
   onUpdateBatch: (
     batchId: string,
@@ -352,11 +348,12 @@ interface YieldTabViewProps {
 export const YieldTabView: React.FC<YieldTabViewProps> = ({
   farms,
   batches,
+  showRecorder,
+  onCloseRecorder,
   onAddBatch,
   onUpdateBatch,
   onDeleteBatch,
 }) => {
-  const [showRecorder, setShowRecorder] = useState(false);
   const [farmId, setFarmId] = useState(farms[0]?.id || '');
   const selectedFarm = farms.find((f) => f.id === farmId) || farms[0];
   const [facilityName, setFacilityName] = useState(
@@ -409,7 +406,7 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
       return;
     }
     setBatchCode('');
-    setShowRecorder(false);
+    onCloseRecorder();
   };
 
   return (
@@ -427,16 +424,6 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
           </Text>
         </View>
       </View>
-
-      <TouchableOpacity
-        style={styles.primaryEmeraldBtn}
-        onPress={() => setShowRecorder((v) => !v)}
-      >
-        <Plus size={15} color="#FFFFFF" />
-        <Text style={styles.primaryDarkBtnText}>
-          {showRecorder ? 'Close Harvest Calculator' : 'Record Harvest Batch'}
-        </Text>
-      </TouchableOpacity>
 
       {showRecorder && (
         <View style={styles.whiteCard}>

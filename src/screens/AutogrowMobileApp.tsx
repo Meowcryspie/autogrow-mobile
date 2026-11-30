@@ -18,11 +18,13 @@ import {
   Droplet,
   Layers,
   Lock,
+  Plus,
   ShieldCheck,
   Sliders,
   Thermometer,
   TrendingUp,
   User,
+  X,
 } from 'lucide-react-native';
 import { useMobileTelemetry } from '../hooks/useMobileTelemetry';
 import { EcGaugeSvg } from '../components/graphics/NativeGraphics';
@@ -121,6 +123,9 @@ export const AutogrowMobileApp: React.FC = () => {
 
   const [activeScreen, setActiveScreen] = useState<ScreenTab>('farms');
   const [navHistory, setNavHistory] = useState<ScreenTab[]>([]);
+  const [showAddFacilityForm, setShowAddFacilityForm] = useState(false);
+  const [showAddGatewayForm, setShowAddGatewayForm] = useState(false);
+  const [showAddHarvestForm, setShowAddHarvestForm] = useState(false);
   const [dosingMode, setDosingMode] = useState<DosingMode>('Auto');
   const [selectedStage, setSelectedStage] = useState<string>('Bloom');
   const [targetEC, setTargetEC] = useState<number>(setpoint.target_ec || 1.8);
@@ -168,6 +173,9 @@ export const AutogrowMobileApp: React.FC = () => {
   goBackRef.current = goBack;
 
   useEffect(() => {
+    setShowAddFacilityForm(false);
+    setShowAddGatewayForm(false);
+    setShowAddHarvestForm(false);
     scrollRef.current?.scrollTo({ y: 0, animated: false });
   }, [activeScreen]);
 
@@ -311,6 +319,68 @@ export const AutogrowMobileApp: React.FC = () => {
     });
   };
 
+  const fabAddConfig: { open: boolean; label: string; onPress: () => void } | null = (() => {
+    switch (activeScreen) {
+      case 'farms':
+        return {
+          open: false,
+          label: 'Add Farm / Place',
+          onPress: () => navigateTo('add_farm'),
+        };
+      case 'facilities':
+        return {
+          open: showAddFacilityForm,
+          label: showAddFacilityForm ? 'Close Add Facility Form' : 'Add Facility',
+          onPress: () => {
+            setShowAddFacilityForm((v) => {
+              const next = !v;
+              if (next) scrollRef.current?.scrollTo({ y: 0, animated: true });
+              return next;
+            });
+          },
+        };
+      case 'controllers':
+        return {
+          open: false,
+          label: 'Scan QR / Link Controller',
+          onPress: () => navigateTo('link_controller'),
+        };
+      case 'device':
+        return {
+          open: showAddGatewayForm,
+          label: showAddGatewayForm ? 'Close Add Gateway Form' : 'Add IntelliLink Gateway',
+          onPress: () => {
+            setShowAddGatewayForm((v) => {
+              const next = !v;
+              if (next) scrollRef.current?.scrollTo({ y: 0, animated: true });
+              return next;
+            });
+          },
+        };
+      case 'yield':
+        return {
+          open: showAddHarvestForm,
+          label: showAddHarvestForm ? 'Close Harvest Calculator' : 'Record Harvest Batch',
+          onPress: () => {
+            setShowAddHarvestForm((v) => {
+              const next = !v;
+              if (next) scrollRef.current?.scrollTo({ y: 0, animated: true });
+              return next;
+            });
+          },
+        };
+      default:
+        return null;
+    }
+  })();
+
+  const scrollPaddingStyle =
+    isDeepScreen && fabAddConfig
+      ? styles.scrollContentDualFab
+      : isDeepScreen || fabAddConfig
+        ? styles.scrollContentDeep
+        : styles.scrollContent;
+
   return (
     <SafeAreaView style={[styles.safeRoot, isWideWeb && styles.wideRoot]}>
       <View
@@ -323,15 +393,15 @@ export const AutogrowMobileApp: React.FC = () => {
         <ScrollView
           ref={scrollRef}
           style={styles.scrollBody}
-          contentContainerStyle={
-            isDeepScreen ? styles.scrollContentDeep : styles.scrollContent
-          }
+          contentContainerStyle={scrollPaddingStyle}
         >
           {/* ================= TAB 1: DEVICE (INTELLILINK GATEWAY CRUD) ================= */}
           {activeScreen === 'device' && (
             <DeviceHubView
               farms={farms}
               gateways={gateways}
+              showAddGw={showAddGatewayForm}
+              onCloseAddGw={() => setShowAddGatewayForm(false)}
               onInspectController={(farmId, facilityId, controllerId) => {
                 selectControllerByLocation(farmId, facilityId, controllerId);
                 navigateTo('controller_detail');
@@ -347,6 +417,8 @@ export const AutogrowMobileApp: React.FC = () => {
             <YieldTabView
               farms={farms}
               batches={yieldBatches}
+              showRecorder={showAddHarvestForm}
+              onCloseRecorder={() => setShowAddHarvestForm(false)}
               onAddBatch={addYieldBatch}
               onUpdateBatch={updateYieldBatch}
               onDeleteBatch={deleteYieldBatch}
@@ -366,7 +438,6 @@ export const AutogrowMobileApp: React.FC = () => {
                 selectFarm(farmId);
                 navigateTo('facilities');
               }}
-              onOpenAddFarm={() => navigateTo('add_farm')}
               onRenameFarm={renameFarm}
               onDeleteFarm={deleteFarm}
             />
@@ -387,6 +458,8 @@ export const AutogrowMobileApp: React.FC = () => {
           {activeScreen === 'facilities' && (
             <FacilitiesListView
               farm={selectedFarm}
+              showNewFacForm={showAddFacilityForm}
+              onCloseNewFacForm={() => setShowAddFacilityForm(false)}
               onOpenFacility={(facilityId) => {
                 selectFacility(facilityId);
                 navigateTo('controllers');
@@ -411,7 +484,6 @@ export const AutogrowMobileApp: React.FC = () => {
                 selectController(controllerId);
                 navigateTo('controller_detail');
               }}
-              onOpenLinkController={() => navigateTo('link_controller')}
               onRenameController={renameController}
               onDeleteController={deleteController}
             />
@@ -939,19 +1011,40 @@ export const AutogrowMobileApp: React.FC = () => {
           )}
         </ScrollView>
 
-        {/* One-Handed Floating Back Button (only shown when deep inside a Place/Facility/Controller) */}
-        {isDeepScreen && (
-          <TouchableOpacity
-            testID="floating-back-btn"
-            accessibilityLabel={`Back to ${SCREEN_LABELS[previousScreen]}`}
-            onPress={goBack}
-            activeOpacity={0.85}
-            style={styles.floatingBackPill}
-          >
-            <ArrowLeft size={16} color="#34D399" />
-            <Text style={styles.floatingBackText}>Back</Text>
-            <Text style={styles.floatingBackDest}>· {SCREEN_LABELS[previousScreen]}</Text>
-          </TouchableOpacity>
+        {/* Bottom-Right Authenticator-Style Dual Action Cluster (Back when deep + Add when page supports adding) */}
+        {(isDeepScreen || fabAddConfig) && (
+          <View style={styles.floatingCluster}>
+            {isDeepScreen && (
+              <TouchableOpacity
+                testID="floating-back-btn"
+                accessibilityLabel={`Back to ${SCREEN_LABELS[previousScreen]}`}
+                onPress={goBack}
+                activeOpacity={0.85}
+                style={styles.floatingBackPill}
+              >
+                <ArrowLeft size={16} color="#34D399" />
+                <Text style={styles.floatingBackText}>Back</Text>
+              </TouchableOpacity>
+            )}
+            {fabAddConfig && (
+              <TouchableOpacity
+                testID="floating-add-btn"
+                accessibilityLabel={fabAddConfig.label}
+                onPress={fabAddConfig.onPress}
+                activeOpacity={0.85}
+                style={[
+                  styles.floatingAddBtn,
+                  fabAddConfig.open && styles.floatingAddBtnClose,
+                ]}
+              >
+                {fabAddConfig.open ? (
+                  <X size={21} color="#FFFFFF" />
+                ) : (
+                  <Plus size={22} color="#FFFFFF" />
+                )}
+              </TouchableOpacity>
+            )}
+          </View>
         )}
 
         {/* Bottom 5-Tab Navigation Bar: Device | Yield | Farms | Alarms | Profile */}
