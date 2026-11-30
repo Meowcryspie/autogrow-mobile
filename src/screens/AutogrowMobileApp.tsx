@@ -10,37 +10,36 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
-  Activity,
   ArrowLeft,
   Bell,
-  ChevronRight,
   CircleCheck,
+  Cpu,
   Droplet,
   Layers,
   Lock,
-  Plus,
   ShieldCheck,
-  Sun,
+  Sliders,
   Thermometer,
-  Wifi,
+  TrendingUp,
+  User,
 } from 'lucide-react-native';
-import * as Updates from 'expo-updates';
 import { useMobileTelemetry } from '../hooks/useMobileTelemetry';
 import { EcGaugeSvg } from '../components/graphics/NativeGraphics';
 import {
-  AddDeviceView,
   AddFarmView,
   ControllersListView,
+  DeviceHubView,
   FacilitiesListView,
   FarmsHomeView,
+  LinkControllerView,
+  ProfileView,
+  YieldTabView,
 } from '../components/HierarchyScreens';
-import { SENSOR_SPECS } from '../data/farmsSeed';
 import type {
   ActuatorId,
   AttachedSensor,
   DosingMode,
   ScreenTab,
-  SensorType,
 } from '../types/telemetry';
 import { clampTargetEc } from '../utils/security';
 import { mobileStyles as styles } from '../styles/mobileStyles';
@@ -51,16 +50,21 @@ export const AutogrowMobileApp: React.FC = () => {
 
   const {
     farms,
+    gateways,
+    yieldBatches,
+    attentionCount,
     selectedFarm,
     selectedFacility,
     selectedController,
+    isControllerThresholdLocked,
     selectFarm,
     selectFacility,
     selectController,
+    selectControllerByLocation,
     addFarm,
     addFacility,
-    linkControllerDevice,
-    attachSensorToController,
+    linkControllerToFacility,
+    updateControllerSettings,
     metrics,
     actuators,
     activeAlarms,
@@ -68,22 +72,23 @@ export const AutogrowMobileApp: React.FC = () => {
     connectionMode,
     endpointUrl,
     hasToken,
+    configureConnection,
     resetToDemoMode,
     triggerActuatorPulse,
     acknowledgeAlarm,
   } = useMobileTelemetry();
 
+  // Farms is the default main page (center tab of bottom nav: Device | Yield | Farms | Alarms | Profile)
   const [activeScreen, setActiveScreen] = useState<ScreenTab>('farms');
-  const [returnScreen, setReturnScreen] = useState<ScreenTab>('farms');
   const [dosingMode, setDosingMode] = useState<DosingMode>('Auto');
   const [selectedStage, setSelectedStage] = useState<string>('Bloom');
   const [targetEC, setTargetEC] = useState<number>(setpoint.target_ec || 1.8);
   const [lastDoseMsg, setLastDoseMsg] = useState<string>('12 mins ago');
-  const [showAttachSensorMenu, setShowAttachSensorMenu] = useState<boolean>(false);
+  const [showControllerConfig, setShowControllerConfig] = useState<boolean>(false);
 
-  // Sync Target EC whenever the selected Facility/Controller changes
   useEffect(() => {
     setTargetEC(clampTargetEc(setpoint.target_ec || 1.8));
+    setShowControllerConfig(false);
   }, [setpoint.target_ec, selectedFacility.id, selectedController.id]);
 
   // Mandatory Two-Step Safety Confirmation before any pump/valve command
@@ -94,33 +99,6 @@ export const AutogrowMobileApp: React.FC = () => {
   } | null>(null);
   const [pulseFeedback, setPulseFeedback] = useState<string | null>(null);
 
-  // Cloud OTA Updater Feedback
-  const [otaStatusMsg, setOtaStatusMsg] = useState<string | null>(null);
-  const [isCheckingOta, setIsCheckingOta] = useState<boolean>(false);
-
-  const handleCheckOtaUpdate = async () => {
-    if (Platform.OS === 'web' || !Updates.isEnabled) {
-      setOtaStatusMsg('OTA updates run automatically inside installed APK / store builds.');
-      return;
-    }
-    setIsCheckingOta(true);
-    setOtaStatusMsg('Checking Expo Cloud CDN for updates...');
-    try {
-      const check = await Updates.checkForUpdateAsync();
-      if (!check.isAvailable) {
-        setOtaStatusMsg('You already have the latest version installed.');
-        return;
-      }
-      setOtaStatusMsg('Downloading new update from Expo Cloud CDN...');
-      await Updates.fetchUpdateAsync();
-      await Updates.reloadAsync();
-    } catch {
-      setOtaStatusMsg('Unable to reach Expo Cloud CDN right now. Try again later.');
-    } finally {
-      setIsCheckingOta(false);
-    }
-  };
-
   const stagePresets = [
     { label: 'Seedling', target: 0.8 },
     { label: 'Veg', target: 1.4 },
@@ -128,11 +106,16 @@ export const AutogrowMobileApp: React.FC = () => {
     { label: 'Peak', target: 2.2 },
   ];
 
-  const isInterlockLocked = dosingMode === 'Off';
+  const isInterlockLocked = dosingMode === 'Off' || isControllerThresholdLocked;
 
   const requestSafePulse = (actuatorId: ActuatorId, label: string, durationSec: number) => {
-    if (isInterlockLocked) {
+    if (dosingMode === 'Off') {
       setPulseFeedback('Blocked: Dosing mode is set to OFF (Safety Lock active).');
+      setTimeout(() => setPulseFeedback(null), 2600);
+      return;
+    }
+    if (isControllerThresholdLocked) {
+      setPulseFeedback('Blocked: Alarm Lockout active — readings out of High/Low bounds.');
       setTimeout(() => setPulseFeedback(null), 2600);
       return;
     }
@@ -151,11 +134,6 @@ export const AutogrowMobileApp: React.FC = () => {
       setPulseFeedback('Command rejected or Edge Server unreachable.');
     }
     setTimeout(() => setPulseFeedback(null), 2800);
-  };
-
-  const openAddDeviceFlow = (from: ScreenTab) => {
-    setReturnScreen(from);
-    setActiveScreen('pairing');
   };
 
   const statusBadgeText =
@@ -200,17 +178,34 @@ export const AutogrowMobileApp: React.FC = () => {
     }
   };
 
-  const activeScopeLabel = `${selectedFarm.name} › ${selectedFacility.name.split('·')[0].trim()} › ${selectedController.model} (${selectedController.serial})`;
+  const ctrlSettings = selectedController.settings;
 
   return (
     <SafeAreaView style={[styles.safeRoot, isWideWeb && styles.wideRoot]}>
       <View style={[styles.phoneContainer, isWideWeb && styles.phoneDesktopFrame]}>
         <ScrollView style={styles.scrollBody} contentContainerStyle={styles.scrollContent}>
-          {/* ================= LEVEL 1: MY FARMS / PLACES ================= */}
+          {/* ================= TAB 1: DEVICE (INTELLILINK GATEWAYS) ================= */}
+          {activeScreen === 'device' && (
+            <DeviceHubView
+              farms={farms}
+              gateways={gateways}
+              onInspectController={(farmId, facilityId, controllerId) => {
+                selectControllerByLocation(farmId, facilityId, controllerId);
+                setActiveScreen('controller_detail');
+              }}
+            />
+          )}
+
+          {/* ================= TAB 2: YIELD (HARVEST ANALYTICS) ================= */}
+          {activeScreen === 'yield' && (
+            <YieldTabView farms={farms} batches={yieldBatches} />
+          )}
+
+          {/* ================= TAB 3 (DEFAULT MAIN): FARMS ================= */}
           {activeScreen === 'farms' && (
             <FarmsHomeView
               farms={farms}
-              activeAlarmsCount={activeAlarms.length}
+              attentionCount={attentionCount}
               connectionMode={connectionMode}
               statusBadgeText={statusBadgeText}
               statusBadgeColor={statusBadgeColor}
@@ -220,11 +215,24 @@ export const AutogrowMobileApp: React.FC = () => {
                 setActiveScreen('facilities');
               }}
               onOpenAddFarm={() => setActiveScreen('add_farm')}
-              onOpenAddDevice={() => openAddDeviceFlow('farms')}
             />
           )}
 
-          {/* ================= LEVEL 2: FACILITIES IN CLICKED FARM ================= */}
+          {/* ================= ADD FARM / PLACE SCREEN ================= */}
+          {activeScreen === 'add_farm' && (
+            <AddFarmView
+              onBack={() => setActiveScreen('farms')}
+              onCreateFarm={(input) => {
+                const res = addFarm(input);
+                if (res.ok) {
+                  setActiveScreen('facilities');
+                }
+                return res;
+              }}
+            />
+          )}
+
+          {/* ================= DRILL-DOWN LEVEL 2: FACILITIES ================= */}
           {activeScreen === 'facilities' && (
             <FacilitiesListView
               farm={selectedFarm}
@@ -233,7 +241,6 @@ export const AutogrowMobileApp: React.FC = () => {
                 selectFacility(facilityId);
                 setActiveScreen('controllers');
               }}
-              onOpenAddDeviceForFarm={() => openAddDeviceFlow('facilities')}
               onAddFacility={(farmId, input) => {
                 const res = addFacility(farmId, input);
                 if (res.ok) {
@@ -244,7 +251,7 @@ export const AutogrowMobileApp: React.FC = () => {
             />
           )}
 
-          {/* ================= LEVEL 3: CONTROLLERS IN CLICKED FACILITY ================= */}
+          {/* ================= DRILL-DOWN LEVEL 3: CONTROLLERS ================= */}
           {activeScreen === 'controllers' && (
             <ControllersListView
               farm={selectedFarm}
@@ -254,14 +261,31 @@ export const AutogrowMobileApp: React.FC = () => {
               onJumpToFarms={() => setActiveScreen('farms')}
               onSelectController={(controllerId) => {
                 selectController(controllerId);
-                setActiveScreen('telemetry');
+                setActiveScreen('controller_detail');
               }}
-              onLinkControllerToFacility={() => openAddDeviceFlow('controllers')}
+              onOpenLinkController={() => setActiveScreen('link_controller')}
             />
           )}
 
-          {/* ================= LEVEL 4: SELECTED CONTROLLER SENSORS & LIVE TELEMETRY ================= */}
-          {activeScreen === 'telemetry' && (
+          {/* ================= LINK CONTROLLER VIA INTELLILINK (WITHIN FACILITY) ================= */}
+          {activeScreen === 'link_controller' && (
+            <LinkControllerView
+              farm={selectedFarm}
+              facility={selectedFacility}
+              gateways={gateways}
+              onBack={() => setActiveScreen('controllers')}
+              onLink={(input) => {
+                const res = linkControllerToFacility(input);
+                if (res.ok) {
+                  setActiveScreen('controller_detail');
+                }
+                return res;
+              }}
+            />
+          )}
+
+          {/* ================= DRILL-DOWN LEVEL 4: CONTROLLER (CONTROLS ABOVE -> SENSOR READINGS BELOW) ================= */}
+          {activeScreen === 'controller_detail' && (
             <View style={styles.screenGap}>
               <View style={styles.rowBetweenCenter}>
                 <TouchableOpacity
@@ -287,7 +311,7 @@ export const AutogrowMobileApp: React.FC = () => {
                 </View>
               </View>
 
-              {/* Active Controller Hardware Scope Card */}
+              {/* Controller & IntelliLink Identity Card (No +Attach Sensor or Link Edge/OTA buttons) */}
               <View style={styles.scopeBanner}>
                 <Text style={styles.scopePathText}>
                   {selectedFarm.name} › {selectedFacility.name}
@@ -297,87 +321,353 @@ export const AutogrowMobileApp: React.FC = () => {
                   <Text style={styles.scopeCtrlMeta}>{selectedController.serial}</Text>
                 </View>
                 <Text style={{ fontSize: 11, color: '#CBD5E1' }}>
-                  IP {selectedController.ipAddress} · {selectedController.rssi} dBm · FW{' '}
-                  {selectedController.firmware} · {selectedController.doseCountHour} DC/h
+                  Bridged via {selectedController.intelliLinkId} ({selectedController.usbPort}) · IP{' '}
+                  {selectedController.ipAddress} · FW {selectedController.firmware}
                 </Text>
-                <View style={[styles.actionPairRow, { marginTop: 4 }]}>
-                  <TouchableOpacity
+                <View style={[styles.rowBetweenCenter, { marginTop: 4 }]}>
+                  <View
                     style={[
-                      styles.secondaryOutlineBtn,
+                      styles.pillBadge,
                       {
-                        flex: 1,
-                        marginTop: 0,
-                        paddingVertical: 7,
-                        backgroundColor: '#1E293B',
-                        borderColor: '#334155',
+                        backgroundColor: isInterlockLocked ? '#FEE2E2' : '#065F46',
                       },
                     ]}
-                    onPress={() => openAddDeviceFlow('telemetry')}
                   >
-                    <Wifi size={12} color="#34D399" />
-                    <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '700' }}>
-                      Link Edge / OTA
+                    <Text
+                      style={[
+                        styles.pillBadgeText,
+                        { color: isInterlockLocked ? '#DC2626' : '#34D399' },
+                      ]}
+                    >
+                      {dosingMode === 'Off'
+                        ? 'LOCKED (OFF)'
+                        : isControllerThresholdLocked
+                          ? 'ALARM LOCKOUT · PAUSED'
+                          : 'INTELLILINK INTERLOCK SAFE'}
                     </Text>
-                  </TouchableOpacity>
+                  </View>
+
                   <TouchableOpacity
-                    style={[styles.primaryEmeraldBtn, { flex: 1, paddingVertical: 7 }]}
-                    onPress={() => setActiveScreen('dosing')}
+                    onPress={() => setShowControllerConfig((v) => !v)}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 4,
+                      backgroundColor: '#1E293B',
+                      borderWidth: 1,
+                      borderColor: '#334155',
+                      borderRadius: 6,
+                      paddingHorizontal: 8,
+                      paddingVertical: 4,
+                    }}
                   >
-                    <Droplet size={12} color="#FFFFFF" />
-                    <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '800' }}>
-                      Dosing Controls
+                    <Sliders size={11} color="#34D399" />
+                    <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#FFFFFF' }}>
+                      {showControllerConfig ? 'Hide Config' : 'Config & Wiring'}
                     </Text>
                   </TouchableOpacity>
                 </View>
               </View>
 
-              {/* Controller's Attached Sensors Section */}
-              <View style={styles.rowBetweenCenter}>
-                <View>
-                  <Text style={styles.sectionHeading}>
-                    Attached Sensors ({selectedController.sensors.length})
-                  </Text>
-                  <Text style={styles.mutedSmall}>
-                    Probes wired to {selectedController.serial}
-                  </Text>
-                </View>
-                <TouchableOpacity
-                  onPress={() => setShowAttachSensorMenu((v) => !v)}
-                  style={styles.crumbChip}
-                >
-                  <Text style={[styles.crumbChipText, { color: '#15803D' }]}>
-                    + Attach Sensor
-                  </Text>
-                </TouchableOpacity>
-              </View>
-
-              {showAttachSensorMenu && (
+              {/* Expandable Edenic-style Device Settings & Wiring Diagram Panel */}
+              {showControllerConfig && (
                 <View style={styles.whiteCard}>
-                  <Text style={styles.cardSubTitle}>
-                    Attach New Probe to {selectedController.serial}:
+                  <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#111827', marginBottom: 6 }}>
+                    Controller Dosing Profile & Wiring Pinout
                   </Text>
+                  <Text style={[styles.inputLabel, { marginTop: 4 }]}>Dosing Method</Text>
                   <View style={styles.presetRow}>
-                    {(Object.keys(SENSOR_SPECS) as SensorType[]).map((type) => (
-                      <TouchableOpacity
-                        key={type}
-                        style={styles.presetBtn}
-                        onPress={() => {
-                          attachSensorToController(
-                            selectedFarm.id,
-                            selectedFacility.id,
-                            selectedController.id,
-                            type
-                          );
-                          setShowAttachSensorMenu(false);
-                        }}
-                      >
-                        <Text style={styles.presetText}>+ {type.toUpperCase()}</Text>
-                      </TouchableOpacity>
-                    ))}
+                    {(['Sequential', 'Proportional'] as const).map((pattern) => {
+                      const active = ctrlSettings.dosingPattern === pattern;
+                      return (
+                        <TouchableOpacity
+                          key={pattern}
+                          style={[styles.presetBtn, active && styles.presetBtnActive]}
+                          onPress={() =>
+                            updateControllerSettings(
+                              selectedFarm.id,
+                              selectedFacility.id,
+                              selectedController.id,
+                              { ...ctrlSettings, dosingPattern: pattern }
+                            )
+                          }
+                        >
+                          <Text style={[styles.presetText, active && styles.presetTextActive]}>
+                            {pattern}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+
+                  <Text style={[styles.mutedSmall, { marginTop: 8 }]}>
+                    Dose Interval: {ctrlSettings.doseIntervalSec}s · Day Cycle:{' '}
+                    {ctrlSettings.dayStart}–{ctrlSettings.dayStop}
+                  </Text>
+                  <Text style={[styles.mutedSmall, { marginTop: 2 }]}>
+                    Safety Cutoffs: EC {ctrlSettings.ecLowLimit.toFixed(1)}–
+                    {ctrlSettings.ecHighLimit.toFixed(1)} mS · pH{' '}
+                    {ctrlSettings.phLowLimit.toFixed(1)}–{ctrlSettings.phHighLimit.toFixed(1)}
+                  </Text>
+
+                  <View
+                    style={{
+                      marginTop: 10,
+                      paddingTop: 8,
+                      borderTopWidth: 1,
+                      borderTopColor: '#E5E7EB',
+                      gap: 3,
+                    }}
+                  >
+                    <Text style={{ fontSize: 11, fontWeight: '800', color: '#111827' }}>
+                      Terminal Wiring Diagram ({selectedController.serial}):
+                    </Text>
+                    <Text style={styles.monoSmall}>
+                      OUT-1: Nutrient A · OUT-2: Nutrient B · OUT-3: Acid · OUT-4: Irrigation Valve
+                    </Text>
+                    <Text style={styles.monoSmall}>
+                      IN: {selectedController.sensors.map((s) => `${s.pin}=${s.type.toUpperCase()}`).join(' · ')}
+                    </Text>
                   </View>
                 </View>
               )}
 
+              {/* ==================== ABOVE: DOSING & CONTROLLER CONTROLS ==================== */}
+              <View style={styles.rowBetweenCenter}>
+                <Text style={styles.sectionHeading}>Controller & Dosing Controls</Text>
+                <Text style={styles.monoSmall}>{selectedController.doseCountHour} DC/h</Text>
+              </View>
+
+              {isControllerThresholdLocked && (
+                <View
+                  style={{
+                    backgroundColor: '#FEF3C7',
+                    borderWidth: 1,
+                    borderColor: '#F59E0B',
+                    borderRadius: 10,
+                    padding: 10,
+                  }}
+                >
+                  <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#92400E' }}>
+                    Safety Lockout Active: Sensor readings exceeded High/Low threshold bounds. Dosing is paused to prevent overdose.
+                  </Text>
+                </View>
+              )}
+
+              {pulseFeedback && (
+                <View style={styles.feedbackBanner}>
+                  <Text style={styles.feedbackBannerText}>{pulseFeedback}</Text>
+                </View>
+              )}
+
+              {/* Dosing Mode Interlock Switch */}
+              <View style={[styles.whiteCard, styles.rowBetweenCenter]}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                  <Lock size={14} color="#374151" />
+                  <Text style={{ fontSize: 12, fontWeight: '700', color: '#374151' }}>
+                    Dosing Mode:
+                  </Text>
+                </View>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  {(['Auto', 'Manual', 'Off'] as const).map((mode) => {
+                    const active = dosingMode === mode;
+                    return (
+                      <TouchableOpacity
+                        key={mode}
+                        style={[
+                          styles.modeChip,
+                          active && {
+                            backgroundColor: mode === 'Off' ? '#DC2626' : '#111827',
+                          },
+                        ]}
+                        onPress={() => setDosingMode(mode)}
+                      >
+                        <Text
+                          style={[styles.modeChipText, active && { color: '#FFFFFF' }]}
+                        >
+                          {mode}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
+
+              {/* Target EC & Crop Stage Controls */}
+              <View style={styles.whiteCard}>
+                <View style={styles.rowBetweenCenter}>
+                  <Text style={styles.cardSubTitle}>Target EC Setpoint:</Text>
+                  <View style={styles.stepperRow}>
+                    <TouchableOpacity
+                      style={styles.stepCircleBtn}
+                      onPress={() => setTargetEC((prev) => clampTargetEc(prev - 0.1))}
+                    >
+                      <Text style={styles.stepCircleText}>-</Text>
+                    </TouchableOpacity>
+                    <Text style={styles.targetLabel}>
+                      <Text style={{ color: '#15803D', fontWeight: '800' }}>
+                        {targetEC.toFixed(1)}
+                      </Text>{' '}
+                      mS
+                    </Text>
+                    <TouchableOpacity
+                      style={styles.stepCircleBtn}
+                      onPress={() => setTargetEC((prev) => clampTargetEc(prev + 0.1))}
+                    >
+                      <Text style={styles.stepCircleText}>+</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+
+                <View style={[styles.presetRow, { marginTop: 10 }]}>
+                  {stagePresets.map((st) => {
+                    const active = selectedStage === st.label;
+                    return (
+                      <TouchableOpacity
+                        key={st.label}
+                        style={[styles.presetBtn, active && styles.presetBtnActive]}
+                        onPress={() => {
+                          setSelectedStage(st.label);
+                          setTargetEC(clampTargetEc(st.target));
+                        }}
+                      >
+                        <Text
+                          style={[
+                            styles.presetText,
+                            active && styles.presetTextActive,
+                          ]}
+                        >
+                          {st.label}
+                        </Text>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
+              </View>
+
+              {/* 4-Channel Pump Overrides (Two-Step Bounded Safety Modal) */}
+              <View style={styles.pumpGrid}>
+                {(
+                  [
+                    { id: 'pump-nutrient-a', name: 'Nutrient A (NPK)' },
+                    { id: 'pump-nutrient-b', name: 'Nutrient B (Micro)' },
+                    { id: 'pump-acid', name: 'pH Down (Acid)' },
+                    { id: 'valve-irrigation-1', name: 'Irrigation Valve' },
+                  ] as const
+                ).map((ch) => {
+                  const st = actuators[ch.id];
+                  const isActive = st?.status === 'ACTIVE' && st.remaining_seconds > 0;
+                  return (
+                    <View
+                      key={ch.id}
+                      style={[styles.pumpCard, isActive && styles.pumpCardActive]}
+                    >
+                      <Text style={styles.pumpIdLabel}>{ch.id.toUpperCase()}</Text>
+                      <Text style={styles.pumpName}>{ch.name}</Text>
+                      <View style={styles.rowBetweenCenter}>
+                        <Text style={[styles.pumpState, isActive && { color: '#15803D' }]}>
+                          {isActive ? `RUNNING (${st.remaining_seconds}s)` : 'STANDBY'}
+                        </Text>
+                        <TouchableOpacity
+                          style={[
+                            styles.smallPulseBtn,
+                            (isActive || isInterlockLocked) && { backgroundColor: '#CBD5E1' },
+                          ]}
+                          disabled={isActive}
+                          onPress={() => requestSafePulse(ch.id, ch.name, 8)}
+                        >
+                          <Text style={styles.smallPulseBtnText}>Pulse 8s</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  );
+                })}
+              </View>
+
+              <TouchableOpacity
+                style={[styles.primaryDarkBtn, isInterlockLocked && { backgroundColor: '#9CA3AF' }]}
+                onPress={() => requestSafePulse('pump-acid', 'Nutrient Skid Calibration', 10)}
+                activeOpacity={0.85}
+              >
+                <Droplet size={15} color="#76b82a" />
+                <Text style={styles.primaryDarkBtnText}>Pulse Dose 10s (Confirm Required)</Text>
+              </TouchableOpacity>
+
+              <Text style={{ textAlign: 'center', fontSize: 11, color: '#6B7280' }}>
+                Last command: {lastDoseMsg}
+              </Text>
+
+              {/* ==================== BELOW: LIVE SENSOR READINGS FROM INTELLILINK ==================== */}
+              <View style={{ marginTop: 6 }}>
+                <Text style={styles.sectionHeading}>
+                  Sensor Readings ({selectedController.sensors.length})
+                </Text>
+                <Text style={styles.mutedSmall}>
+                  Live telemetry read via {selectedController.intelliLinkId} (no manual sensor wiring setup needed)
+                </Text>
+              </View>
+
+              {/* Curved EC Sweep Gauge */}
+              <View style={styles.whiteCardCenter}>
+                <Text style={styles.cardUpperLabel}>ELECTRICAL CONDUCTIVITY (EC)</Text>
+                <EcGaugeSvg ec={metrics.ec} target={targetEC} lowLimit={1.4} highLimit={2.4} />
+              </View>
+
+              {/* pH, Water Temp, Air Temp, VPD, CO2 */}
+              <View style={styles.grid2}>
+                <View style={styles.metricTile}>
+                  <View style={styles.metricIconRow}>
+                    <Droplet size={13} color="#0284C7" />
+                    <Text style={styles.metricTileLabel}>pH Level</Text>
+                  </View>
+                  <Text style={styles.metricTileVal}>{metrics.ph.toFixed(2)}</Text>
+                  <Text style={styles.metricOkText}>Optimal (5.8–6.2)</Text>
+                </View>
+                <View style={styles.metricTile}>
+                  <View style={styles.metricIconRow}>
+                    <Thermometer size={13} color="#D97706" />
+                    <Text style={styles.metricTileLabel}>Water Temp</Text>
+                  </View>
+                  <Text style={styles.metricTileVal}>{metrics.temp_water.toFixed(1)}°C</Text>
+                  <Text style={styles.metricOkText}>Chiller Stable</Text>
+                </View>
+              </View>
+
+              <View style={styles.kpiRow3}>
+                <View style={styles.kpiCard}>
+                  <Text style={styles.climateMicroLabel}>AIR TEMP</Text>
+                  <Text style={styles.climateVal}>{metrics.temp_air.toFixed(1)}°C</Text>
+                </View>
+                <View style={styles.kpiCard}>
+                  <Text style={styles.climateMicroLabel}>VPD</Text>
+                  <Text style={[styles.climateVal, { color: '#15803D' }]}>
+                    {metrics.vpd.toFixed(2)} kPa
+                  </Text>
+                </View>
+                <View style={styles.kpiCard}>
+                  <Text style={styles.climateMicroLabel}>CO2</Text>
+                  <Text style={styles.climateVal}>{metrics.co2}</Text>
+                </View>
+              </View>
+
+              {/* Substrate Root-Zone VWC% & Pore Water EC */}
+              <View style={styles.whiteCardCenter}>
+                <Text style={styles.cardUpperLabel}>VOLUMETRIC WATER CONTENT (VWC)</Text>
+                <Text style={styles.hugeMonoValue}>{metrics.vwc.toFixed(1)}%</Text>
+                <Text style={styles.metricOkText}>
+                  Pore EC: {metrics.rootzone_pore_ec.toFixed(2)} mS · Optimal Target: 60% – 68%
+                </Text>
+                <View style={styles.progressTrack}>
+                  <View
+                    style={[
+                      styles.progressFill,
+                      { width: `${Math.min(100, metrics.vwc)}%` },
+                    ]}
+                  />
+                </View>
+              </View>
+
+              {/* Live Hardware Channels Reported by Controller */}
               {selectedController.sensors.map((sensor) => {
                 const isAlert = sensor.status === 'ALERT';
                 return (
@@ -419,253 +709,29 @@ export const AutogrowMobileApp: React.FC = () => {
                   </View>
                 );
               })}
-
-              {/* Curved EC Sweep Gauge & Target Stepper */}
-              <View style={styles.whiteCardCenter}>
-                <Text style={styles.cardUpperLabel}>ELECTRICAL CONDUCTIVITY (EC)</Text>
-                <EcGaugeSvg ec={metrics.ec} target={targetEC} lowLimit={1.4} highLimit={2.4} />
-                <View style={styles.stepperRow}>
-                  <TouchableOpacity
-                    style={styles.stepCircleBtn}
-                    onPress={() => setTargetEC((prev) => clampTargetEc(prev - 0.1))}
-                  >
-                    <Text style={styles.stepCircleText}>-</Text>
-                  </TouchableOpacity>
-                  <Text style={styles.targetLabel}>
-                    Target: <Text style={{ color: '#15803D', fontWeight: '800' }}>{targetEC.toFixed(1)}</Text> mS
-                  </Text>
-                  <TouchableOpacity
-                    style={styles.stepCircleBtn}
-                    onPress={() => setTargetEC((prev) => clampTargetEc(prev + 0.1))}
-                  >
-                    <Text style={styles.stepCircleText}>+</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-
-              {/* pH & Water Temp */}
-              <View style={styles.grid2}>
-                <View style={styles.metricTile}>
-                  <View style={styles.metricIconRow}>
-                    <Droplet size={13} color="#0284C7" />
-                    <Text style={styles.metricTileLabel}>pH Level</Text>
-                  </View>
-                  <Text style={styles.metricTileVal}>{metrics.ph.toFixed(2)}</Text>
-                  <Text style={styles.metricOkText}>Optimal (5.8–6.2)</Text>
-                </View>
-                <View style={styles.metricTile}>
-                  <View style={styles.metricIconRow}>
-                    <Thermometer size={13} color="#D97706" />
-                    <Text style={styles.metricTileLabel}>Water Temp</Text>
-                  </View>
-                  <Text style={styles.metricTileVal}>{metrics.temp_water.toFixed(1)}°C</Text>
-                  <Text style={styles.metricOkText}>Chiller Stable</Text>
-                </View>
-              </View>
-
-              {/* Climate Row */}
-              <View style={styles.kpiRow3}>
-                <View style={styles.kpiCard}>
-                  <Text style={styles.climateMicroLabel}>AIR TEMP</Text>
-                  <Text style={styles.climateVal}>{metrics.temp_air.toFixed(1)}°C</Text>
-                </View>
-                <View style={styles.kpiCard}>
-                  <Text style={styles.climateMicroLabel}>VPD</Text>
-                  <Text style={[styles.climateVal, { color: '#15803D' }]}>{metrics.vpd.toFixed(2)} kPa</Text>
-                </View>
-                <View style={styles.kpiCard}>
-                  <Text style={styles.climateMicroLabel}>CO2</Text>
-                  <Text style={styles.climateVal}>{metrics.co2}</Text>
-                </View>
-              </View>
-
-              {/* Crop Stage Presets */}
-              <View style={styles.whiteCard}>
-                <Text style={styles.cardSubTitle}>Crop Stage Presets:</Text>
-                <View style={styles.presetRow}>
-                  {stagePresets.map((st) => {
-                    const active = selectedStage === st.label;
-                    return (
-                      <TouchableOpacity
-                        key={st.label}
-                        style={[styles.presetBtn, active && styles.presetBtnActive]}
-                        onPress={() => {
-                          setSelectedStage(st.label);
-                          setTargetEC(clampTargetEc(st.target));
-                        }}
-                      >
-                        <Text style={[styles.presetText, active && styles.presetTextActive]}>{st.label}</Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              </View>
-
-              <TouchableOpacity
-                style={styles.primaryDarkBtn}
-                onPress={() => setActiveScreen('dosing')}
-                activeOpacity={0.85}
-              >
-                <Droplet size={15} color="#76b82a" />
-                <Text style={styles.primaryDarkBtnText}>Open Dosing & Injection Controls</Text>
-                <ChevronRight size={15} color="#FFFFFF" />
-              </TouchableOpacity>
             </View>
           )}
 
-          {/* ================= SCREEN 3: DOSING & SAFETY INTERLOCK ================= */}
-          {activeScreen === 'dosing' && (
-            <View style={styles.screenGap}>
-              <View style={styles.rowBetweenCenter}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.sectionHeading}>Dosing Controls</Text>
-                  <Text style={styles.mutedSmall}>{activeScopeLabel}</Text>
-                </View>
-                <View style={[styles.pillBadge, { backgroundColor: isInterlockLocked ? '#FEE2E2' : '#DCFCE7' }]}>
-                  <Text style={[styles.pillBadgeText, { color: isInterlockLocked ? '#DC2626' : '#15803D' }]}>
-                    {isInterlockLocked ? 'LOCKED (OFF)' : 'INTERLOCK SAFE'}
-                  </Text>
-                </View>
-              </View>
-
-              {pulseFeedback && (
-                <View style={styles.feedbackBanner}>
-                  <Text style={styles.feedbackBannerText}>{pulseFeedback}</Text>
-                </View>
-              )}
-
-              {/* 4-Channel Pump Grid */}
-              <View style={styles.pumpGrid}>
-                {(
-                  [
-                    { id: 'pump-nutrient-a', name: 'Nutrient A (NPK)' },
-                    { id: 'pump-nutrient-b', name: 'Nutrient B (Micro)' },
-                    { id: 'pump-acid', name: 'pH Down (Acid)' },
-                    { id: 'valve-irrigation-1', name: 'Irrigation Valve' },
-                  ] as const
-                ).map((ch) => {
-                  const st = actuators[ch.id];
-                  const isActive = st?.status === 'ACTIVE' && st.remaining_seconds > 0;
-                  return (
-                    <View key={ch.id} style={[styles.pumpCard, isActive && styles.pumpCardActive]}>
-                      <Text style={styles.pumpIdLabel}>{ch.id.toUpperCase()}</Text>
-                      <Text style={styles.pumpName}>{ch.name}</Text>
-                      <View style={styles.rowBetweenCenter}>
-                        <Text style={[styles.pumpState, isActive && { color: '#15803D' }]}>
-                          {isActive ? `RUNNING (${st.remaining_seconds}s)` : 'STANDBY'}
-                        </Text>
-                        <TouchableOpacity
-                          style={[
-                            styles.smallPulseBtn,
-                            (isActive || isInterlockLocked) && { backgroundColor: '#CBD5E1' },
-                          ]}
-                          disabled={isActive}
-                          onPress={() => requestSafePulse(ch.id, ch.name, 8)}
-                        >
-                          <Text style={styles.smallPulseBtnText}>Pulse 8s</Text>
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-                  );
-                })}
-              </View>
-
-              {/* Dosing Mode Interlock Switch */}
-              <View style={[styles.whiteCard, styles.rowBetweenCenter]}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Lock size={14} color="#374151" />
-                  <Text style={{ fontSize: 12, fontWeight: '700', color: '#374151' }}>Safety Mode:</Text>
-                </View>
-                <View style={{ flexDirection: 'row', gap: 6 }}>
-                  {(['Auto', 'Manual', 'Off'] as const).map((mode) => {
-                    const active = dosingMode === mode;
-                    return (
-                      <TouchableOpacity
-                        key={mode}
-                        style={[
-                          styles.modeChip,
-                          active && { backgroundColor: mode === 'Off' ? '#DC2626' : '#111827' },
-                        ]}
-                        onPress={() => setDosingMode(mode)}
-                      >
-                        <Text style={[styles.modeChipText, active && { color: '#FFFFFF' }]}>{mode}</Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              </View>
-
-              <TouchableOpacity
-                style={[styles.primaryDarkBtn, isInterlockLocked && { backgroundColor: '#9CA3AF' }]}
-                onPress={() => requestSafePulse('pump-acid', 'Nutrient Skid Calibration', 10)}
-                activeOpacity={0.85}
-              >
-                <Droplet size={15} color="#76b82a" />
-                <Text style={styles.primaryDarkBtnText}>Pulse Dose 10s (Confirm Required)</Text>
-              </TouchableOpacity>
-
-              <Text style={{ textAlign: 'center', fontSize: 11, color: '#6B7280' }}>
-                Last command: {lastDoseMsg}
-              </Text>
-            </View>
-          )}
-
-          {/* ================= SCREEN 4: SUBSTRATE & ROOTZONE ================= */}
-          {activeScreen === 'substrate' && (
-            <View style={styles.screenGap}>
-              <View style={styles.rowBetweenCenter}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.sectionHeading}>Substrate Root-Zone</Text>
-                  <Text style={styles.mutedSmall}>{activeScopeLabel}</Text>
-                </View>
-                <View style={[styles.pillBadge, { backgroundColor: '#DCFCE7' }]}>
-                  <Text style={[styles.pillBadgeText, { color: '#15803D' }]}>TDR PROBE</Text>
-                </View>
-              </View>
-
-              <View style={styles.whiteCardCenter}>
-                <Text style={styles.cardUpperLabel}>VOLUMETRIC WATER CONTENT (VWC)</Text>
-                <Text style={styles.hugeMonoValue}>{metrics.vwc.toFixed(1)}%</Text>
-                <Text style={styles.metricOkText}>Optimal Target: 60% – 68%</Text>
-                <View style={styles.progressTrack}>
-                  <View style={[styles.progressFill, { width: `${Math.min(100, metrics.vwc)}%` }]} />
-                </View>
-              </View>
-
-              <View style={styles.grid2}>
-                <View style={styles.metricTile}>
-                  <Text style={styles.metricTileLabel}>Pore Water EC</Text>
-                  <Text style={styles.metricTileVal}>{metrics.rootzone_pore_ec.toFixed(2)} mS</Text>
-                  <Text style={styles.metricOkText}>Salt Balance Normal</Text>
-                </View>
-                <View style={styles.metricTile}>
-                  <Text style={styles.metricTileLabel}>Slab Temp</Text>
-                  <Text style={styles.metricTileVal}>{metrics.temp_water.toFixed(1)}°C</Text>
-                  <Text style={styles.metricOkText}>Within Root Range</Text>
-                </View>
-              </View>
-
-              <View style={styles.whiteCard}>
-                <Text style={{ fontSize: 13, fontWeight: '700', color: '#111827', marginBottom: 4 }}>
-                  Dry-Back Steering Profile:
-                </Text>
-                <Text style={{ fontSize: 12, color: '#6B7280', lineHeight: 18 }}>
-                  Generative steering active: overnight dry-back capped at 12%. Morning irrigation triggers at 100 W/m² solar accumulation.
-                </Text>
-              </View>
-            </View>
-          )}
-
-          {/* ================= SCREEN 5: ALARMS ================= */}
+          {/* ================= TAB 4: ALARMS ================= */}
           {activeScreen === 'alarms' && (
             <View style={styles.screenGap}>
               <View style={styles.rowBetweenCenter}>
                 <View>
                   <Text style={styles.sectionHeading}>Active Alarms</Text>
-                  <Text style={styles.mutedSmall}>Edge Safety & Interlock Monitoring</Text>
+                  <Text style={styles.mutedSmall}>Edge Safety & Threshold Lockouts</Text>
                 </View>
-                <View style={[styles.pillBadge, { backgroundColor: activeAlarms.length > 0 ? '#FEE2E2' : '#DCFCE7' }]}>
-                  <Text style={[styles.pillBadgeText, { color: activeAlarms.length > 0 ? '#DC2626' : '#15803D' }]}>
+                <View
+                  style={[
+                    styles.pillBadge,
+                    { backgroundColor: activeAlarms.length > 0 ? '#FEE2E2' : '#DCFCE7' },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.pillBadgeText,
+                      { color: activeAlarms.length > 0 ? '#DC2626' : '#15803D' },
+                    ]}
+                  >
                     {activeAlarms.length > 0 ? `${activeAlarms.length} ACTIVE` : 'ALL CLEAR'}
                   </Text>
                 </View>
@@ -678,15 +744,21 @@ export const AutogrowMobileApp: React.FC = () => {
                     No Active Edge Alarms
                   </Text>
                   <Text style={{ fontSize: 12, color: '#6B7280', textAlign: 'center', marginTop: 4 }}>
-                    All sensors, dosing pumps, and tanks are operating within safe agronomic limits.
+                    All IntelliLink gateways and controllers are operating within safe bounds.
                   </Text>
                 </View>
               ) : (
                 activeAlarms.map((alarm) => (
                   <View key={alarm.alarm_id} style={[styles.whiteCard, { borderColor: '#FCA5A5' }]}>
-                    <Text style={{ fontSize: 11, fontWeight: '800', color: '#DC2626' }}>{alarm.severity}</Text>
-                    <Text style={{ fontSize: 14, fontWeight: '800', color: '#111827', marginVertical: 4 }}>{alarm.code}</Text>
-                    <Text style={{ fontSize: 12, color: '#4B5563', marginBottom: 10 }}>{alarm.message}</Text>
+                    <Text style={{ fontSize: 11, fontWeight: '800', color: '#DC2626' }}>
+                      {alarm.severity}
+                    </Text>
+                    <Text style={{ fontSize: 14, fontWeight: '800', color: '#111827', marginVertical: 4 }}>
+                      {alarm.code}
+                    </Text>
+                    <Text style={{ fontSize: 12, color: '#4B5563', marginBottom: 10 }}>
+                      {alarm.message}
+                    </Text>
                     <TouchableOpacity
                       style={styles.smallPulseBtn}
                       onPress={() => acknowledgeAlarm(alarm.alarm_id)}
@@ -699,58 +771,44 @@ export const AutogrowMobileApp: React.FC = () => {
             </View>
           )}
 
-          {/* ================= ADD FARM / PLACE SCREEN ================= */}
-          {activeScreen === 'add_farm' && (
-            <AddFarmView
-              onBack={() => setActiveScreen('farms')}
-              onCreateFarm={(input) => {
-                const res = addFarm(input);
-                if (res.ok) {
-                  setActiveScreen('facilities');
-                }
-                return res;
-              }}
-            />
-          )}
-
-          {/* ================= ADD & LINK CONTROLLER DEVICE SCREEN ================= */}
-          {activeScreen === 'pairing' && (
-            <AddDeviceView
-              farms={farms}
-              initialFarmId={selectedFarm.id}
-              initialFacilityId={selectedFacility.id}
+          {/* ================= TAB 5: PROFILE (ACCOUNT, EDGE TLS VAULT & OTA) ================= */}
+          {activeScreen === 'profile' && (
+            <ProfileView
               endpointUrl={endpointUrl}
               hasToken={hasToken}
-              onBack={() => setActiveScreen(returnScreen)}
-              onLinkDevice={linkControllerDevice}
-              onOpenLinkedController={() => setActiveScreen('telemetry')}
+              connectionMode={connectionMode}
+              onConfigureConnection={configureConnection}
               onResetCredentials={resetToDemoMode}
-              otaStatusMsg={otaStatusMsg}
-              isCheckingOta={isCheckingOta}
-              onCheckOtaUpdate={handleCheckOtaUpdate}
             />
           )}
         </ScrollView>
 
-        {/* Bottom 5-Tab Bar */}
+        {/* Bottom 5-Tab Navigation Bar (Left to Right: Device | Yield | Farms [Default] | Alarms | Profile) */}
         <View style={styles.bottomTabBar}>
           {(
             [
+              { id: 'device', label: 'Device', Icon: Cpu, match: ['device'] },
+              { id: 'yield', label: 'Yield', Icon: TrendingUp, match: ['yield'] },
               {
                 id: 'farms',
                 label: 'Farms',
                 Icon: Layers,
-                match: ['farms', 'facilities', 'controllers', 'add_farm', 'pairing'],
+                match: [
+                  'farms',
+                  'facilities',
+                  'controllers',
+                  'controller_detail',
+                  'add_farm',
+                  'link_controller',
+                ],
               },
-              { id: 'telemetry', label: 'Sensors', Icon: Activity, match: ['telemetry'] },
-              { id: 'dosing', label: 'Dosing', Icon: Droplet, match: ['dosing'] },
-              { id: 'substrate', label: 'Substrate', Icon: Sun, match: ['substrate'] },
               {
                 id: 'alarms',
                 label: `Alarms (${activeAlarms.length})`,
                 Icon: Bell,
                 match: ['alarms'],
               },
+              { id: 'profile', label: 'Profile', Icon: User, match: ['profile'] },
             ] as const
           ).map(({ id, label, Icon, match }) => {
             const active = (match as readonly string[]).includes(activeScreen);
@@ -761,7 +819,9 @@ export const AutogrowMobileApp: React.FC = () => {
                 onPress={() => setActiveScreen(id)}
               >
                 <Icon size={18} color={active ? '#15803D' : '#6B7280'} />
-                <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>{label}</Text>
+                <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>
+                  {label}
+                </Text>
               </TouchableOpacity>
             );
           })}
@@ -789,12 +849,16 @@ export const AutogrowMobileApp: React.FC = () => {
                 <Text style={{ fontWeight: '800', color: '#111827' }}>
                   {selectedController.serial}
                 </Text>{' '}
-                for{' '}
+                via {selectedController.intelliLinkId} for{' '}
                 <Text style={{ fontWeight: '800', color: '#15803D' }}>
                   {pendingPulse.durationSec}s
                 </Text>
                 .{'\n\n'}
-                Mode: {connectionMode === 'DEMO_SAFE' ? 'Simulated Demo (Zero live dosing)' : `Live Edge (${endpointUrl})`}.
+                Mode:{' '}
+                {connectionMode === 'DEMO_SAFE'
+                  ? 'Simulated Demo (Zero live dosing)'
+                  : `Live Edge (${endpointUrl})`}
+                .
               </Text>
             )}
             <View style={{ flexDirection: 'row', gap: 8, marginTop: 14 }}>

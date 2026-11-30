@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { Platform, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import {
   ArrowLeft,
@@ -6,6 +6,8 @@ import {
   Cpu,
   Plus,
   ShieldCheck,
+  TrendingUp,
+  UserCheck,
   Wifi,
 } from 'lucide-react-native';
 import * as Updates from 'expo-updates';
@@ -15,6 +17,8 @@ import type {
   FacilityNode,
   FacilityType,
   FarmEstate,
+  IntelliLinkGateway,
+  YieldBatchRecord,
 } from '../types/telemetry';
 import type {
   AddFacilityInput,
@@ -30,34 +34,25 @@ import { mobileStyles as styles } from '../styles/mobileStyles';
 
 interface FarmsHomeViewProps {
   farms: FarmEstate[];
-  activeAlarmsCount: number;
+  attentionCount: number;
   connectionMode: ConnectionMode;
   statusBadgeText: string;
   statusBadgeColor: string;
   statusBadgeBg: string;
   onOpenFarm: (farmId: string) => void;
   onOpenAddFarm: () => void;
-  onOpenAddDevice: () => void;
 }
 
 export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
   farms,
-  activeAlarmsCount,
+  attentionCount,
   connectionMode,
   statusBadgeText,
   statusBadgeColor,
   statusBadgeBg,
   onOpenFarm,
   onOpenAddFarm,
-  onOpenAddDevice,
 }) => {
-  const totalFacilities = farms.reduce((sum, f) => sum + f.facilities.length, 0);
-  const totalControllers = farms.reduce(
-    (sum, f) =>
-      sum + f.facilities.reduce((cSum, fac) => cSum + fac.controllers.length, 0),
-    0
-  );
-
   return (
     <View style={styles.screenGap}>
       <View style={styles.rowBetweenStart}>
@@ -68,7 +63,7 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
             <Text style={styles.liveSubtitle}>
               {connectionMode === 'DEMO_SAFE'
                 ? 'Safe Demo Telemetry Active'
-                : 'Live Edge Telemetry'}
+                : 'IntelliLink Live Telemetry'}
             </Text>
           </View>
         </View>
@@ -80,58 +75,43 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
         </View>
       </View>
 
-      {/* First-Page Actions: Add Farm / Place & Link Controller Device */}
-      <View style={styles.actionPairRow}>
-        <TouchableOpacity
-          style={[styles.primaryEmeraldBtn, { flex: 1 }]}
-          onPress={onOpenAddFarm}
-          activeOpacity={0.85}
-        >
-          <Plus size={15} color="#FFFFFF" />
-          <Text style={styles.primaryDarkBtnText}>Add Farm / Place</Text>
-        </TouchableOpacity>
+      {/* First Page Action: Only Add Farm / Place */}
+      <TouchableOpacity
+        style={styles.primaryEmeraldBtn}
+        onPress={onOpenAddFarm}
+        activeOpacity={0.85}
+      >
+        <Plus size={16} color="#FFFFFF" />
+        <Text style={styles.primaryDarkBtnText}>Add Farm / Place</Text>
+      </TouchableOpacity>
 
-        <TouchableOpacity
-          style={[styles.primaryDarkBtn, { flex: 1 }]}
-          onPress={onOpenAddDevice}
-          activeOpacity={0.85}
-        >
-          <Cpu size={15} color="#34D399" />
-          <Text style={styles.primaryDarkBtnText}>Add Device</Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* 3 Summary KPI Cards matching SCADA hierarchy */}
+      {/* 2 Stat Cards Only: Farms count & Total Attention Needed */}
       <View style={styles.kpiRow3}>
         <View style={styles.kpiCard}>
           <Text style={styles.kpiLabel}>Farms</Text>
           <Text style={styles.kpiValue}>{farms.length}</Text>
         </View>
         <View style={styles.kpiCard}>
-          <Text style={styles.kpiLabel}>Facilities</Text>
-          <Text style={styles.kpiValue}>{totalFacilities}</Text>
-        </View>
-        <View style={styles.kpiCard}>
           <Text
             style={[
               styles.kpiLabel,
-              activeAlarmsCount > 0 && { color: '#DC2626' },
+              attentionCount > 0 && { color: '#B45309' },
             ]}
           >
-            Controllers / Alarms
+            Attention Needed
           </Text>
           <Text
             style={[
               styles.kpiValue,
-              activeAlarmsCount > 0 && { color: '#DC2626' },
+              attentionCount > 0 && { color: '#B45309' },
             ]}
           >
-            {totalControllers} / {activeAlarmsCount}
+            {attentionCount}
           </Text>
         </View>
       </View>
 
-      {/* Farm Estates List */}
+      {/* Farm Container Cards */}
       {farms.map((farm) => {
         const ctrlCount = farm.facilities.reduce(
           (sum, fac) => sum + fac.controllers.length,
@@ -184,7 +164,8 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
 
             <View style={styles.farmCardFooter}>
               <Text style={styles.farmMeta}>
-                {farm.facilities.length} Facilities · {ctrlCount} Ctrl · Avg EC{' '}
+                {farm.facilities.length}{' '}
+                {farm.facilities.length === 1 ? 'Facility' : 'Facilities'} · {ctrlCount} Ctrl · Avg EC{' '}
                 <Text style={styles.farmEcStrong}>{avgEc} mS</Text>
               </Text>
               <View style={styles.drillBadge}>
@@ -203,7 +184,6 @@ interface FacilitiesListViewProps {
   farm: FarmEstate;
   onBackToFarms: () => void;
   onOpenFacility: (facilityId: string) => void;
-  onOpenAddDeviceForFarm: () => void;
   onAddFacility: (
     farmId: string,
     input: AddFacilityInput
@@ -214,7 +194,6 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
   farm,
   onBackToFarms,
   onOpenFacility,
-  onOpenAddDeviceForFarm,
   onAddFacility,
 }) => {
   const [showNewFacForm, setShowNewFacForm] = useState(false);
@@ -260,28 +239,21 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
       <View>
         <Text style={styles.sectionHeading}>{farm.name}</Text>
         <Text style={styles.mutedSmall}>
-          {farm.location} · {farm.facilities.length} Facilities · {totalControllers}{' '}
+          {farm.location} · {farm.facilities.length}{' '}
+          {farm.facilities.length === 1 ? 'Facility' : 'Facilities'} · {totalControllers}{' '}
           Controllers
         </Text>
       </View>
 
-      <View style={styles.actionPairRow}>
-        <TouchableOpacity
-          style={[styles.secondaryOutlineBtn, { flex: 1, marginTop: 0 }]}
-          onPress={() => setShowNewFacForm((v) => !v)}
-        >
-          <Plus size={14} color="#111827" />
-          <Text style={styles.secondaryOutlineText}>Add Facility</Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={[styles.primaryDarkBtn, { flex: 1 }]}
-          onPress={onOpenAddDeviceForFarm}
-        >
-          <Cpu size={14} color="#34D399" />
-          <Text style={styles.primaryDarkBtnText}>Add Device</Text>
-        </TouchableOpacity>
-      </View>
+      {/* Inside Farm: Only Add Facility (controllers attach inside each facility) */}
+      <TouchableOpacity
+        style={styles.primaryEmeraldBtn}
+        onPress={() => setShowNewFacForm((v) => !v)}
+        activeOpacity={0.85}
+      >
+        <Plus size={15} color="#FFFFFF" />
+        <Text style={styles.primaryDarkBtnText}>Add Facility</Text>
+      </TouchableOpacity>
 
       {showNewFacForm && (
         <View style={styles.whiteCard}>
@@ -325,7 +297,7 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
           />
           {facErr && <Text style={styles.errorText}>{facErr}</Text>}
           <TouchableOpacity
-            style={[styles.primaryEmeraldBtn, { marginTop: 10 }]}
+            style={[styles.primaryDarkBtn, { marginTop: 10 }]}
             onPress={handleCreateFacility}
           >
             <Text style={styles.primaryDarkBtnText}>Save Facility</Text>
@@ -395,7 +367,7 @@ interface ControllersListViewProps {
   onBackToFacilities: () => void;
   onJumpToFarms: () => void;
   onSelectController: (controllerId: string) => void;
-  onLinkControllerToFacility: () => void;
+  onOpenLinkController: () => void;
 }
 
 export const ControllersListView: React.FC<ControllersListViewProps> = ({
@@ -405,7 +377,7 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
   onBackToFacilities,
   onJumpToFarms,
   onSelectController,
-  onLinkControllerToFacility,
+  onOpenLinkController,
 }) => {
   return (
     <View style={styles.screenGap}>
@@ -426,20 +398,20 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
         </Text>
       </View>
 
+      {/* Link / Scan Controller via IntelliLink Raspberry Pi belongs strictly inside Facilities -> Controllers */}
       <TouchableOpacity
         style={styles.primaryDarkBtn}
-        onPress={onLinkControllerToFacility}
+        onPress={onOpenLinkController}
         activeOpacity={0.85}
       >
-        <Plus size={15} color="#34D399" />
+        <Cpu size={15} color="#34D399" />
         <Text style={styles.primaryDarkBtnText}>
-          Link / Add Controller to This Facility
+          Link / Scan Controller (IntelliLink)
         </Text>
       </TouchableOpacity>
 
       <Text style={styles.mutedSmall}>
-        Choose a controller below to inspect its attached sensors and live dosing
-        channels:
+        Select a controller managed by IntelliLink to open dosing controls & live sensor readings:
       </Text>
 
       {facility.controllers.map((ctrl) => {
@@ -483,10 +455,7 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
 
             <View style={styles.rowBetweenCenter}>
               <Text style={styles.monoSmall}>
-                Serial: {ctrl.serial} · FW {ctrl.firmware}
-              </Text>
-              <Text style={styles.mutedSmall}>
-                {ctrl.linkMode === 'EDGE_TLS' ? 'Live Edge TLS' : 'Safe Demo'}
+                {ctrl.serial} · {ctrl.intelliLinkId} ({ctrl.usbPort})
               </Text>
             </View>
 
@@ -496,7 +465,7 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
               </Text>
               <View style={styles.drillBadge}>
                 <Text style={styles.drillBadgeText}>
-                  {ctrl.sensors.length} Sensors
+                  Controls & {ctrl.sensors.length} Probes
                 </Text>
                 <ChevronRight size={12} color="#34D399" />
               </View>
@@ -559,8 +528,8 @@ export const AddFarmView: React.FC<AddFarmViewProps> = ({
       <View>
         <Text style={styles.sectionHeading}>Add Farm or Place</Text>
         <Text style={styles.mutedSmall}>
-          Register a growing estate first, then inspect its facilities and link
-          your controller hardware.
+          Create your growing site first, then inspect its facilities and scan
+          your IntelliLink controllers inside.
         </Text>
       </View>
 
@@ -569,7 +538,7 @@ export const AddFarmView: React.FC<AddFarmViewProps> = ({
         <TextInput
           value={name}
           onChangeText={setName}
-          placeholder="e.g. Johor Commercial Hydroponics"
+          placeholder="e.g. Johor Commercial Hydro"
           placeholderTextColor="#9CA3AF"
           style={styles.textInput}
         />
@@ -589,7 +558,7 @@ export const AddFarmView: React.FC<AddFarmViewProps> = ({
         <TextInput
           value={crop}
           onChangeText={setCrop}
-          placeholder="e.g. Butterhead Lettuce & Sweet Basil"
+          placeholder="e.g. Sweet Basil & Butterhead Lettuce"
           placeholderTextColor="#9CA3AF"
           style={styles.textInput}
         />
@@ -657,90 +626,43 @@ export const AddFarmView: React.FC<AddFarmViewProps> = ({
   );
 };
 
-interface AddDeviceViewProps {
-  farms: FarmEstate[];
-  initialFarmId: string;
-  initialFacilityId: string;
-  endpointUrl: string;
-  hasToken: boolean;
+interface LinkControllerViewProps {
+  farm: FarmEstate;
+  facility: FacilityNode;
+  gateways: IntelliLinkGateway[];
   onBack: () => void;
-  onLinkDevice: (
+  onLink: (
     input: LinkControllerInput
-  ) => Promise<
-    { ok: true; controllerId: string } | { ok: false; error: string }
-  >;
-  onOpenLinkedController?: () => void;
-  onResetCredentials: () => Promise<void>;
-  otaStatusMsg: string | null;
-  isCheckingOta: boolean;
-  onCheckOtaUpdate: () => Promise<void>;
+  ) => { ok: true; controllerId: string } | { ok: false; error: string };
 }
 
-export const AddDeviceView: React.FC<AddDeviceViewProps> = ({
-  farms,
-  initialFarmId,
-  initialFacilityId,
-  endpointUrl,
-  hasToken,
+export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
+  farm,
+  facility,
+  gateways,
   onBack,
-  onLinkDevice,
-  onOpenLinkedController,
-  onResetCredentials,
-  otaStatusMsg,
-  isCheckingOta,
-  onCheckOtaUpdate,
+  onLink,
 }) => {
-  const [targetFarmId, setTargetFarmId] = useState(initialFarmId);
-  const selectedFarmObj =
-    farms.find((f) => f.id === targetFarmId) || farms[0];
-  const [targetFacilityId, setTargetFacilityId] = useState(initialFacilityId);
-  const [model, setModel] = useState<ControllerModel>('Autogrow EC Mini');
-  const [serial, setSerial] = useState('AG-7104-NZ');
-  const [urlInput, setUrlInput] = useState(endpointUrl);
-  const [tokenInput, setTokenInput] = useState('');
+  const defaultGw = gateways.find((g) => g.farmId === farm.id) || gateways[0];
+  const [model, setModel] = useState<ControllerModel>('IntelliDose Controller');
+  const [serial, setSerial] = useState('ID-7104-NZ');
+  const [intelliLinkId, setIntelliLinkId] = useState(defaultGw.id);
+  const [usbPort, setUsbPort] = useState('USB-1');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [statusMsg, setStatusMsg] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (
-      selectedFarmObj &&
-      !selectedFarmObj.facilities.some((fac) => fac.id === targetFacilityId)
-    ) {
-      if (selectedFarmObj.facilities[0]) {
-        setTargetFacilityId(selectedFarmObj.facilities[0].id);
-      }
-    }
-  }, [selectedFarmObj, targetFacilityId]);
-
-  const handleSubmitLink = async () => {
+  const handleConfirm = () => {
     setErrorMsg(null);
-    setStatusMsg(null);
-    const res = await onLinkDevice({
-      farmId: selectedFarmObj.id,
-      facilityId: targetFacilityId,
+    const res = onLink({
+      farmId: farm.id,
+      facilityId: facility.id,
       model,
       serial,
-      endpointUrl: urlInput,
-      token: tokenInput,
+      intelliLinkId,
+      usbPort,
     });
     if (!res.ok) {
       setErrorMsg(res.error);
-      return;
     }
-    setTokenInput('');
-    setStatusMsg(
-      urlInput.trim()
-        ? 'Controller linked securely via TLS / Private LAN.'
-        : 'Controller added in Safe Demo Simulation Mode.'
-    );
-  };
-
-  const handleWipe = async () => {
-    await onResetCredentials();
-    setUrlInput('');
-    setTokenInput('');
-    setErrorMsg(null);
-    setStatusMsg('Credentials cleared. Running in Safe Demo Mode.');
   };
 
   return (
@@ -748,59 +670,57 @@ export const AddDeviceView: React.FC<AddDeviceViewProps> = ({
       <View style={styles.rowBetweenCenter}>
         <TouchableOpacity onPress={onBack} style={styles.backLinkRow}>
           <ArrowLeft size={14} color="#15803D" />
-          <Text style={styles.backLinkText}>Back</Text>
+          <Text style={styles.backLinkText}>Back to Controllers</Text>
         </TouchableOpacity>
         <View style={[styles.pillBadge, { backgroundColor: '#DCFCE7' }]}>
           <Text style={[styles.pillBadgeText, { color: '#15803D' }]}>
-            TLS + SECURE STORE
+            INTELLILINK BRIDGE
           </Text>
         </View>
       </View>
 
       <View>
-        <Text style={styles.sectionHeading}>Add & Link Controller Device</Text>
+        <Text style={styles.sectionHeading}>Scan & Link Controller</Text>
         <Text style={styles.mutedSmall}>
-          Assign your hardware controller to a Farm and Facility, then link via
-          HTTPS tunnel or private farm LAN.
+          Target Facility: {farm.name} › {facility.name}
         </Text>
       </View>
 
-      {/* Farm & Facility Selector */}
       <View style={styles.whiteCard}>
-        <Text style={styles.inputLabel}>1. Select Target Farm / Place</Text>
+        <Text style={styles.inputLabel}>1. Select IntelliLink Raspberry Pi Gateway</Text>
         <View style={[styles.presetRow, { marginBottom: 10 }]}>
-          {farms.map((f) => {
-            const active = f.id === selectedFarmObj.id;
+          {gateways.map((gw) => {
+            const active = gw.id === intelliLinkId;
             return (
               <TouchableOpacity
-                key={f.id}
+                key={gw.id}
                 style={[styles.presetBtn, active && styles.presetBtnActive]}
-                onPress={() => setTargetFarmId(f.id)}
+                onPress={() => setIntelliLinkId(gw.id)}
               >
                 <Text
                   style={[styles.presetText, active && styles.presetTextActive]}
                 >
-                  {f.name.split(' ')[0]} {f.name.split(' ')[1] || ''}
+                  {gw.id}
                 </Text>
               </TouchableOpacity>
             );
           })}
         </View>
 
-        <Text style={styles.inputLabel}>2. Select Target Facility</Text>
+        <Text style={styles.inputLabel}>2. Physical Connection Port on IntelliLink</Text>
         <View style={[styles.presetRow, { marginBottom: 10 }]}>
-          {selectedFarmObj.facilities.map((fac) => {
-            const active = fac.id === targetFacilityId;
+          {(['USB-1', 'USB-2', 'USB-3', 'Inline-1'] as const).map((port) => {
+            const active = port === usbPort;
             return (
               <TouchableOpacity
-                key={fac.id}
+                key={port}
                 style={[styles.presetBtn, active && styles.presetBtnActive]}
-                onPress={() => setTargetFacilityId(fac.id)}
+                onPress={() => setUsbPort(port)}
               >
                 <Text
                   style={[styles.presetText, active && styles.presetTextActive]}
                 >
-                  {fac.name.split('·')[0].trim()}
+                  {port}
                 </Text>
               </TouchableOpacity>
             );
@@ -820,31 +740,335 @@ export const AddDeviceView: React.FC<AddDeviceViewProps> = ({
                 <Text
                   style={[styles.presetText, active && styles.presetTextActive]}
                 >
-                  {m.replace(' 16-Ch', '')}
+                  {m.replace(' Controller', '').replace(' 16-Ch', '')}
                 </Text>
               </TouchableOpacity>
             );
           })}
         </View>
 
-        <Text style={styles.inputLabel}>Controller Serial / Device ID *</Text>
+        <Text style={styles.inputLabel}>4. Controller Serial / QR Code *</Text>
         <TextInput
           value={serial}
           onChangeText={setSerial}
-          placeholder="e.g. AG-8841-NZ"
+          placeholder="e.g. ID-7104-NZ"
           placeholderTextColor="#9CA3AF"
           autoCapitalize="characters"
           autoCorrect={false}
           style={styles.textInput}
         />
+
+        <Text style={{ fontSize: 11, color: '#4B5563', marginTop: 10, lineHeight: 16 }}>
+          Once paired, IntelliLink automatically discovers the wired EC, pH,
+          Water Temp, VPD, and dosing channels from the hardware controller.
+        </Text>
+
+        {errorMsg && <Text style={styles.errorText}>{errorMsg}</Text>}
+
+        <TouchableOpacity
+          style={[styles.primaryEmeraldBtn, { marginTop: 12 }]}
+          onPress={handleConfirm}
+        >
+          <Cpu size={15} color="#FFFFFF" />
+          <Text style={styles.primaryDarkBtnText}>
+            Link Controller & Auto-Read Sensors
+          </Text>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+};
+
+interface DeviceHubViewProps {
+  farms: FarmEstate[];
+  gateways: IntelliLinkGateway[];
+  onInspectController: (
+    farmId: string,
+    facilityId: string,
+    controllerId: string
+  ) => void;
+}
+
+export const DeviceHubView: React.FC<DeviceHubViewProps> = ({
+  farms,
+  gateways,
+  onInspectController,
+}) => {
+  return (
+    <View style={styles.screenGap}>
+      <View style={styles.rowBetweenCenter}>
+        <View>
+          <Text style={styles.sectionHeading}>IntelliLink Gateways</Text>
+          <Text style={styles.mutedSmall}>
+            Raspberry Pi Bridges & USB/Inline Site Controllers
+          </Text>
+        </View>
+        <View style={[styles.pillBadge, { backgroundColor: '#DCFCE7' }]}>
+          <Text style={[styles.pillBadgeText, { color: '#15803D' }]}>
+            {gateways.length} GATEWAYS
+          </Text>
+        </View>
       </View>
 
-      {/* Edge Server Security & Credentials */}
+      {gateways.map((gw) => {
+        const farmObj = farms.find((f) => f.id === gw.farmId);
+        const childControllers: {
+          farmId: string;
+          facilityId: string;
+          facilityName: string;
+          ctrl: FacilityNode['controllers'][number];
+        }[] = [];
+
+        farms.forEach((f) =>
+          f.facilities.forEach((fac) =>
+            fac.controllers.forEach((c) => {
+              if (c.intelliLinkId === gw.id) {
+                childControllers.push({
+                  farmId: f.id,
+                  facilityId: fac.id,
+                  facilityName: fac.name,
+                  ctrl: c,
+                });
+              }
+            })
+          )
+        );
+
+        return (
+          <View key={gw.id} style={styles.whiteCard}>
+            <View style={styles.rowBetweenCenter}>
+              <View style={[styles.rowGap8, { flex: 1 }]}>
+                <Cpu size={16} color="#15803D" />
+                <Text style={{ fontSize: 14, fontWeight: '800', color: '#111827', flex: 1 }}>
+                  {gw.id}
+                </Text>
+              </View>
+              <View style={[styles.pillBadge, { backgroundColor: '#DCFCE7' }]}>
+                <Text style={[styles.pillBadgeText, { color: '#15803D' }]}>
+                  {gw.status}
+                </Text>
+              </View>
+            </View>
+            <Text style={[styles.mutedSmall, { marginTop: 3 }]}>
+              {gw.hardware} · {gw.uplink} · {gw.ipAddress}
+            </Text>
+            <Text style={[styles.monoSmall, { marginTop: 2, marginBottom: 8 }]}>
+              Site: {farmObj?.name || 'Assigned Estate'} · {gw.firmware}
+            </Text>
+
+            <View style={{ gap: 6 }}>
+              {childControllers.map((entry) => {
+                const isAttn = entry.ctrl.status === 'ATTENTION';
+                return (
+                  <TouchableOpacity
+                    key={entry.ctrl.id}
+                    style={{
+                      borderWidth: 1,
+                      borderColor: isAttn ? '#FCD34D' : '#E5E7EB',
+                      backgroundColor: isAttn ? '#FFFBEB' : '#F9FAFB',
+                      borderRadius: 10,
+                      padding: 10,
+                      flexDirection: 'row',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 8,
+                    }}
+                    onPress={() =>
+                      onInspectController(
+                        entry.farmId,
+                        entry.facilityId,
+                        entry.ctrl.id
+                      )
+                    }
+                  >
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#111827' }}>
+                        {entry.ctrl.usbPort} · {entry.ctrl.model} ({entry.ctrl.serial})
+                      </Text>
+                      <Text style={styles.mutedSmall}>
+                        {entry.facilityName} · {entry.ctrl.sensors.length} Probes
+                      </Text>
+                    </View>
+                    <ChevronRight size={14} color="#4B5563" />
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+        );
+      })}
+    </View>
+  );
+};
+
+interface YieldTabViewProps {
+  farms: FarmEstate[];
+  batches: YieldBatchRecord[];
+}
+
+export const YieldTabView: React.FC<YieldTabViewProps> = ({ farms, batches }) => {
+  const totalKg = batches.reduce((sum, b) => sum + b.totalKg, 0);
+  const avgGradeA = (
+    batches.reduce((sum, b) => sum + b.gradeAPercent, 0) / Math.max(1, batches.length)
+  ).toFixed(1);
+
+  return (
+    <View style={styles.screenGap}>
+      <View style={styles.rowBetweenCenter}>
+        <View>
+          <Text style={styles.sectionHeading}>Farm Yield Output</Text>
+          <Text style={styles.mutedSmall}>
+            SCADA Harvest Analytics Across {farms.length} Estates
+          </Text>
+        </View>
+        <View style={[styles.pillBadge, { backgroundColor: '#DCFCE7' }]}>
+          <Text style={[styles.pillBadgeText, { color: '#15803D' }]}>
+            HARVEST LIVE
+          </Text>
+        </View>
+      </View>
+
+      <View style={styles.kpiRow3}>
+        <View style={styles.kpiCard}>
+          <Text style={styles.kpiLabel}>Total Harvest</Text>
+          <Text style={styles.kpiValue}>{(totalKg / 1000).toFixed(1)}t</Text>
+        </View>
+        <View style={styles.kpiCard}>
+          <Text style={styles.kpiLabel}>Grade A Quality</Text>
+          <Text style={[styles.kpiValue, { color: '#15803D' }]}>{avgGradeA}%</Text>
+        </View>
+      </View>
+
+      {batches.map((b) => {
+        const farmName = farms.find((f) => f.id === b.farmId)?.name || 'Commercial Estate';
+        return (
+          <View key={b.id} style={styles.listCard}>
+            <View style={styles.rowBetweenCenter}>
+              <View style={[styles.rowGap8, { flex: 1 }]}>
+                <TrendingUp size={15} color="#15803D" />
+                <Text style={{ fontSize: 14, fontWeight: '800', color: '#111827', flex: 1 }}>
+                  {b.crop}
+                </Text>
+              </View>
+              <View style={styles.pinBadge}>
+                <Text style={styles.pinBadgeText}>{b.batchCode}</Text>
+              </View>
+            </View>
+            <Text style={styles.mutedSmall}>
+              {farmName} · {b.facilityName}
+            </Text>
+            <View style={styles.farmCardFooter}>
+              <Text style={styles.farmMeta}>
+                <Text style={{ fontWeight: '800', color: '#111827' }}>
+                  {b.totalKg.toLocaleString()} kg
+                </Text>{' '}
+                · {b.yieldDensity} kg/m²
+              </Text>
+              <Text style={styles.farmEcStrong}>
+                Grade A {b.gradeAPercent}% · {b.avgBrix}°Bx
+              </Text>
+            </View>
+          </View>
+        );
+      })}
+    </View>
+  );
+};
+
+interface ProfileViewProps {
+  endpointUrl: string;
+  hasToken: boolean;
+  connectionMode: ConnectionMode;
+  onConfigureConnection: (
+    rawEndpoint: string,
+    token: string
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onResetCredentials: () => Promise<void>;
+}
+
+export const ProfileView: React.FC<ProfileViewProps> = ({
+  endpointUrl,
+  hasToken,
+  connectionMode,
+  onConfigureConnection,
+  onResetCredentials,
+}) => {
+  const [urlInput, setUrlInput] = useState(endpointUrl);
+  const [tokenInput, setTokenInput] = useState('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [otaStatusMsg, setOtaStatusMsg] = useState<string | null>(null);
+  const [isCheckingOta, setIsCheckingOta] = useState(false);
+
+  const handleSaveEdge = async () => {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    const res = await onConfigureConnection(urlInput, tokenInput);
+    if (!res.ok) {
+      setErrorMsg(res.error);
+      return;
+    }
+    setTokenInput('');
+    setStatusMsg(
+      urlInput.trim()
+        ? 'IntelliLink Edge TLS connection saved securely.'
+        : 'Switched to Safe Demo Simulation Mode.'
+    );
+  };
+
+  const handleWipe = async () => {
+    await onResetCredentials();
+    setUrlInput('');
+    setTokenInput('');
+    setErrorMsg(null);
+    setStatusMsg('Credentials cleared. Running in Safe Demo Mode.');
+  };
+
+  const handleCheckOtaUpdate = async () => {
+    if (Platform.OS === 'web' || !Updates.isEnabled) {
+      setOtaStatusMsg('OTA updates run automatically inside installed APK / store builds.');
+      return;
+    }
+    setIsCheckingOta(true);
+    setOtaStatusMsg('Checking Expo Cloud CDN for updates...');
+    try {
+      const check = await Updates.checkForUpdateAsync();
+      if (!check.isAvailable) {
+        setOtaStatusMsg('You already have the latest version installed.');
+        return;
+      }
+      setOtaStatusMsg('Downloading new update from Expo Cloud CDN...');
+      await Updates.fetchUpdateAsync();
+      await Updates.reloadAsync();
+    } catch {
+      setOtaStatusMsg('Unable to reach Expo Cloud CDN right now. Try again later.');
+    } finally {
+      setIsCheckingOta(false);
+    }
+  };
+
+  return (
+    <View style={styles.screenGap}>
+      <View style={styles.whiteCard}>
+        <View style={styles.rowGap8}>
+          <UserCheck size={20} color="#15803D" />
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontSize: 16, fontWeight: '800', color: '#111827' }}>
+              Autogrow SCADA Operator
+            </Text>
+            <Text style={styles.mutedSmall}>
+              Account: meowcryspie · Mode: {connectionMode}
+            </Text>
+          </View>
+        </View>
+      </View>
+
+      {/* IntelliLink Gateway Edge Security */}
       <View style={styles.whiteCard}>
         <View style={[styles.rowGap8, { marginBottom: 8 }]}>
           <ShieldCheck size={17} color="#15803D" />
-          <Text style={{ fontSize: 13, fontWeight: '800', color: '#111827' }}>
-            4. Edge Server Security Link
+          <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#111827' }}>
+            IntelliLink Edge Gateway & TLS Security
           </Text>
         </View>
         <Text
@@ -855,13 +1079,13 @@ export const AddDeviceView: React.FC<AddDeviceViewProps> = ({
             marginBottom: 10,
           }}
         >
-          Public access requires HTTPS/WSS encryption. Tokens are stored in iOS
-          Keychain / Android Keystore (never browser localStorage). Leave blank
-          to register in Safe Demo Mode.
+          Public access enforces HTTPS/WSS encryption. Private LAN HTTP is permitted
+          strictly on local farm subnets. Bearer tokens use Keychain/Keystore
+          (never Web localStorage).
         </Text>
 
         <Text style={styles.inputLabel}>
-          Edge Server URL (HTTPS or Private LAN)
+          IntelliLink Edge Server URL (HTTPS or Private LAN)
         </Text>
         <TextInput
           value={urlInput}
@@ -874,8 +1098,7 @@ export const AddDeviceView: React.FC<AddDeviceViewProps> = ({
         />
 
         <Text style={[styles.inputLabel, { marginTop: 10 }]}>
-          Operator API Bearer Token{' '}
-          {hasToken ? '(Saved in Vault)' : '(Optional)'}
+          Operator API Bearer Token {hasToken ? '(Saved in Vault)' : '(Optional)'}
         </Text>
         <TextInput
           value={tokenInput}
@@ -891,24 +1114,12 @@ export const AddDeviceView: React.FC<AddDeviceViewProps> = ({
         {errorMsg && <Text style={styles.errorText}>{errorMsg}</Text>}
         {statusMsg && <Text style={styles.successText}>{statusMsg}</Text>}
 
-        {statusMsg && onOpenLinkedController && (
-          <TouchableOpacity
-            style={[styles.primaryDarkBtn, { marginTop: 10 }]}
-            onPress={onOpenLinkedController}
-          >
-            <Text style={styles.primaryDarkBtnText}>Inspect Linked Controller & Sensors</Text>
-            <ChevronRight size={14} color="#34D399" />
-          </TouchableOpacity>
-        )}
-
         <TouchableOpacity
           style={[styles.primaryEmeraldBtn, { marginTop: 12 }]}
-          onPress={handleSubmitLink}
+          onPress={handleSaveEdge}
         >
           <Wifi size={15} color="#FFFFFF" />
-          <Text style={styles.primaryDarkBtnText}>
-            Save & Link Controller Device
-          </Text>
+          <Text style={styles.primaryDarkBtnText}>Save & Connect Safely</Text>
         </TouchableOpacity>
 
         <TouchableOpacity
@@ -921,11 +1132,11 @@ export const AddDeviceView: React.FC<AddDeviceViewProps> = ({
         </TouchableOpacity>
       </View>
 
-      {/* Expo Cloud CDN OTA Updater Card */}
+      {/* Expo Cloud CDN OTA Updater */}
       <View style={styles.whiteCard}>
         <Text
           style={{
-            fontSize: 13,
+            fontSize: 13.5,
             fontWeight: '800',
             color: '#111827',
             marginBottom: 4,
@@ -952,7 +1163,7 @@ export const AddDeviceView: React.FC<AddDeviceViewProps> = ({
         <TouchableOpacity
           style={[styles.secondaryOutlineBtn, { marginTop: 0 }]}
           disabled={isCheckingOta}
-          onPress={onCheckOtaUpdate}
+          onPress={handleCheckOtaUpdate}
         >
           <Text style={styles.secondaryOutlineText}>
             {isCheckingOta ? 'Checking...' : 'Check for OTA Update'}

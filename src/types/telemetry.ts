@@ -1,13 +1,14 @@
 export type ScreenTab =
+  | 'device'
+  | 'yield'
   | 'farms'
+  | 'alarms'
+  | 'profile'
   | 'facilities'
   | 'controllers'
-  | 'telemetry'
-  | 'dosing'
-  | 'substrate'
-  | 'alarms'
+  | 'controller_detail'
   | 'add_farm'
-  | 'pairing';
+  | 'link_controller';
 
 export type ActuatorId =
   | 'pump-nutrient-a'
@@ -29,9 +30,9 @@ export type FacilityType =
   | 'controller_station';
 
 export type ControllerModel =
-  | 'Autogrow EC Mini'
+  | 'IntelliDose Controller'
   | 'MultiGrow MGC-Pro 16-Ch'
-  | 'IntelliDose Hub'
+  | 'Autogrow EC Mini'
   | 'IntelliClimate Pro';
 
 export type SensorType = 'ec' | 'ph' | 'vpd' | 'vwc' | 'temp' | 'co2' | 'par';
@@ -46,10 +47,23 @@ export interface AttachedSensor {
   status: 'NORMAL' | 'ALERT' | 'CALIBRATING';
 }
 
+export interface ControllerSettings {
+  dosingPattern: 'Sequential' | 'Proportional';
+  doseIntervalSec: number;
+  ecLowLimit: number;
+  ecHighLimit: number;
+  phLowLimit: number;
+  phHighLimit: number;
+  dayStart: string;
+  dayStop: string;
+}
+
 export interface AttachedController {
   id: string;
   model: ControllerModel;
   serial: string;
+  intelliLinkId: string;
+  usbPort: string;
   firmware: string;
   wifiSSID: string;
   rssi: number;
@@ -58,7 +72,32 @@ export interface AttachedController {
   doseCountHour: number;
   doseCountTotal: number;
   linkMode: 'DEMO_SAFE' | 'EDGE_TLS';
+  settings: ControllerSettings;
   sensors: AttachedSensor[];
+}
+
+export interface IntelliLinkGateway {
+  id: string;
+  name: string;
+  farmId: string;
+  hardware: string;
+  firmware: string;
+  uplink: 'Ethernet LAN' | 'Wi-Fi 2.4 GHz';
+  ipAddress: string;
+  status: 'ONLINE' | 'OFFLINE';
+}
+
+export interface YieldBatchRecord {
+  id: string;
+  batchCode: string;
+  farmId: string;
+  facilityName: string;
+  crop: string;
+  harvestDate: string;
+  totalKg: number;
+  yieldDensity: number;
+  gradeAPercent: number;
+  avgBrix: number;
 }
 
 export interface FacilityMetrics {

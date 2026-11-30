@@ -2,10 +2,12 @@ import type {
   AttachedController,
   AttachedSensor,
   ControllerModel,
+  ControllerSettings,
   FacilityNode,
   FacilityType,
   FarmEstate,
-  SensorType,
+  IntelliLinkGateway,
+  YieldBatchRecord,
 } from '../types/telemetry';
 
 export const FACILITY_TYPE_LABELS: Record<FacilityType, string> = {
@@ -19,27 +21,98 @@ export const FACILITY_TYPE_LABELS: Record<FacilityType, string> = {
 };
 
 export const CONTROLLER_MODELS: readonly ControllerModel[] = [
-  'Autogrow EC Mini',
+  'IntelliDose Controller',
   'MultiGrow MGC-Pro 16-Ch',
-  'IntelliDose Hub',
+  'Autogrow EC Mini',
   'IntelliClimate Pro',
 ];
 
-export const SENSOR_SPECS: Record<
-  SensorType,
-  { name: string; unit: string; defaultVal: number; pin: string }
-> = {
-  ec: { name: 'EC Substrate Probe', unit: 'mS/cm', defaultVal: 2.35, pin: 'AN-01' },
-  ph: { name: 'Glass pH Electrode', unit: 'pH', defaultVal: 5.85, pin: 'AN-02' },
-  vpd: { name: 'Air Temp & VPD Sensor', unit: 'kPa', defaultVal: 1.15, pin: 'I2C-1' },
-  vwc: { name: 'Substrate VWC% Moisture', unit: '%', defaultVal: 65.0, pin: 'AN-03' },
-  temp: { name: 'Water Temperature Probe', unit: '°C', defaultVal: 21.0, pin: 'AN-04' },
-  co2: { name: 'Ambient CO2 NDIR Sensor', unit: 'ppm', defaultVal: 780, pin: 'UART-1' },
-  par: { name: 'PAR Quantum Light Meter', unit: 'µmol/m²/s', defaultVal: 480, pin: 'SDI-12' },
+export const DEFAULT_CONTROLLER_SETTINGS: ControllerSettings = {
+  dosingPattern: 'Sequential',
+  doseIntervalSec: 180,
+  ecLowLimit: 1.0,
+  ecHighLimit: 3.2,
+  phLowLimit: 5.2,
+  phHighLimit: 6.4,
+  dayStart: '06:00',
+  dayStop: '20:00',
 };
 
-function makeDefaultSensors(
-  facilityId: string,
+export const INTELLILINK_GATEWAYS: IntelliLinkGateway[] = [
+  {
+    id: 'IL-PI-CAMERON-01',
+    name: 'IntelliLink Edge Pi #01',
+    farmId: 'farm-cameron-01',
+    hardware: 'Raspberry Pi 4B · USB/Modbus Hub',
+    firmware: 'EdgeOS v2.1.4',
+    uplink: 'Ethernet LAN',
+    ipAddress: '192.168.10.2',
+    status: 'ONLINE',
+  },
+  {
+    id: 'IL-PI-GENTING-01',
+    name: 'IntelliLink Edge Pi #02',
+    farmId: 'farm-genting-02',
+    hardware: 'Raspberry Pi 4B · USB/Modbus Hub',
+    firmware: 'EdgeOS v2.1.4',
+    uplink: 'Wi-Fi 2.4 GHz',
+    ipAddress: '192.168.20.2',
+    status: 'ONLINE',
+  },
+  {
+    id: 'IL-PI-SABAH-01',
+    name: 'IntelliLink Edge Pi #03',
+    farmId: 'farm-kinabalu-03',
+    hardware: 'Raspberry Pi 4B · USB/Modbus Hub',
+    firmware: 'EdgeOS v2.1.4',
+    uplink: 'Ethernet LAN',
+    ipAddress: '192.168.30.2',
+    status: 'ONLINE',
+  },
+];
+
+export const YIELD_BATCHES: YieldBatchRecord[] = [
+  {
+    id: 'batch-03',
+    batchCode: '2026-B03-TOM',
+    farmId: 'farm-cameron-01',
+    facilityName: 'Venlo Bay 01 · Peaked Glasshouse',
+    crop: 'Vine Tomatoes (Campari F1)',
+    harvestDate: '2026-05-18',
+    totalKg: 15300,
+    yieldDensity: 61.2,
+    gradeAPercent: 95.4,
+    avgBrix: 8.4,
+  },
+  {
+    id: 'batch-04',
+    batchCode: '2026-B04-STR',
+    farmId: 'farm-genting-02',
+    facilityName: 'High-Tunnel Strawberry Polyhouse Bay A',
+    crop: 'Albion Everbearing Strawberries',
+    harvestDate: '2026-05-12',
+    totalKg: 8420,
+    yieldDensity: 42.1,
+    gradeAPercent: 94.0,
+    avgBrix: 9.2,
+  },
+  {
+    id: 'batch-05',
+    batchCode: '2026-B05-SDL',
+    farmId: 'farm-kinabalu-03',
+    facilityName: 'Germination & Propagation Chamber A',
+    crop: 'Butterhead Lettuce Seedlings',
+    harvestDate: '2026-05-09',
+    totalKg: 4180,
+    yieldDensity: 34.8,
+    gradeAPercent: 97.2,
+    avgBrix: 5.4,
+  },
+];
+
+export function buildAutoDiscoveredSensors(
+  controllerKey: string,
+  model: ControllerModel,
   ec: number,
   ph: number,
   vpd: number,
@@ -47,9 +120,41 @@ function makeDefaultSensors(
   waterTemp: number,
   isAttention = false
 ): AttachedSensor[] {
+  if (model === 'IntelliClimate Pro') {
+    return [
+      {
+        id: `${controllerKey}-s-vpd`,
+        name: 'Canopy Air Temp & VPD',
+        type: 'vpd',
+        value: vpd,
+        unit: 'kPa',
+        pin: 'I2C-1',
+        status: 'NORMAL',
+      },
+      {
+        id: `${controllerKey}-s-co2`,
+        name: 'Ambient CO2 NDIR Sensor',
+        type: 'co2',
+        value: 785,
+        unit: 'ppm',
+        pin: 'UART-1',
+        status: 'NORMAL',
+      },
+      {
+        id: `${controllerKey}-s-par`,
+        name: 'PAR Quantum Light Meter',
+        type: 'par',
+        value: 520,
+        unit: 'µmol/m²/s',
+        pin: 'SDI-12',
+        status: 'NORMAL',
+      },
+    ];
+  }
+
   return [
     {
-      id: `${facilityId}-s-ec`,
+      id: `${controllerKey}-s-ec`,
       name: 'EC Substrate Probe',
       type: 'ec',
       value: ec,
@@ -58,7 +163,7 @@ function makeDefaultSensors(
       status: isAttention ? 'ALERT' : 'NORMAL',
     },
     {
-      id: `${facilityId}-s-ph`,
+      id: `${controllerKey}-s-ph`,
       name: 'Glass pH Electrode',
       type: 'ph',
       value: ph,
@@ -67,7 +172,7 @@ function makeDefaultSensors(
       status: isAttention ? 'ALERT' : 'NORMAL',
     },
     {
-      id: `${facilityId}-s-vpd`,
+      id: `${controllerKey}-s-vpd`,
       name: 'Air Temp & VPD Sensor',
       type: 'vpd',
       value: vpd,
@@ -76,7 +181,7 @@ function makeDefaultSensors(
       status: 'NORMAL',
     },
     {
-      id: `${facilityId}-s-vwc`,
+      id: `${controllerKey}-s-vwc`,
       name: 'Substrate VWC% Moisture',
       type: 'vwc',
       value: vwc,
@@ -85,7 +190,7 @@ function makeDefaultSensors(
       status: 'NORMAL',
     },
     {
-      id: `${facilityId}-s-temp`,
+      id: `${controllerKey}-s-temp`,
       name: 'Water Temperature Probe',
       type: 'temp',
       value: waterTemp,
@@ -96,41 +201,12 @@ function makeDefaultSensors(
   ];
 }
 
-function makeClimateSensors(ctrlId: string, vpd: number): AttachedSensor[] {
-  return [
-    {
-      id: `${ctrlId}-s-vpd`,
-      name: 'Air Temp & VPD Sensor',
-      type: 'vpd',
-      value: vpd,
-      unit: 'kPa',
-      pin: 'I2C-1',
-      status: 'NORMAL',
-    },
-    {
-      id: `${ctrlId}-s-co2`,
-      name: 'Ambient CO2 NDIR Sensor',
-      type: 'co2',
-      value: 785,
-      unit: 'ppm',
-      pin: 'UART-1',
-      status: 'NORMAL',
-    },
-    {
-      id: `${ctrlId}-s-par`,
-      name: 'PAR Quantum Light Meter',
-      type: 'par',
-      value: 520,
-      unit: 'µmol/m²/s',
-      pin: 'SDI-12',
-      status: 'NORMAL',
-    },
-  ];
-}
-
 function buildFacility(
   params: Omit<FacilityNode, 'controllers'> & {
-    primaryController: Omit<AttachedController, 'id' | 'sensors' | 'linkMode'>;
+    primaryController: Omit<
+      AttachedController,
+      'id' | 'sensors' | 'linkMode' | 'settings'
+    >;
     extraControllers?: AttachedController[];
   }
 ): FacilityNode {
@@ -139,8 +215,14 @@ function buildFacility(
     ...params.primaryController,
     id: params.primaryController.serial,
     linkMode: 'DEMO_SAFE',
-    sensors: makeDefaultSensors(
+    settings: {
+      ...DEFAULT_CONTROLLER_SETTINGS,
+      ecLowLimit: isAttn ? 1.6 : 1.0,
+      phHighLimit: isAttn ? 6.0 : 6.4,
+    },
+    sensors: buildAutoDiscoveredSensors(
       params.id,
+      params.primaryController.model,
       params.metrics.ec,
       params.metrics.ph,
       params.metrics.vpd,
@@ -189,6 +271,8 @@ export const INITIAL_FARMS_DATA: FarmEstate[] = [
         primaryController: {
           model: 'MultiGrow MGC-Pro 16-Ch',
           serial: 'AG-8841-NZ',
+          intelliLinkId: 'IL-PI-CAMERON-01',
+          usbPort: 'USB-1',
           firmware: 'v2.4.1-LTS',
           wifiSSID: 'Greenhouse_5G_Commercial',
           rssi: -52,
@@ -202,6 +286,8 @@ export const INITIAL_FARMS_DATA: FarmEstate[] = [
             id: 'IC-2201-NZ',
             model: 'IntelliClimate Pro',
             serial: 'IC-2201-NZ',
+            intelliLinkId: 'IL-PI-CAMERON-01',
+            usbPort: 'USB-2',
             firmware: 'v3.2.0-Env',
             wifiSSID: 'Greenhouse_5G_Commercial',
             rssi: -49,
@@ -210,7 +296,16 @@ export const INITIAL_FARMS_DATA: FarmEstate[] = [
             doseCountHour: 0,
             doseCountTotal: 0,
             linkMode: 'DEMO_SAFE',
-            sensors: makeClimateSensors('IC-2201-NZ', 1.15),
+            settings: { ...DEFAULT_CONTROLLER_SETTINGS },
+            sensors: buildAutoDiscoveredSensors(
+              'IC-2201-NZ',
+              'IntelliClimate Pro',
+              2.35,
+              5.82,
+              1.15,
+              64.5,
+              20.8
+            ),
           },
         ],
       }),
@@ -232,6 +327,8 @@ export const INITIAL_FARMS_DATA: FarmEstate[] = [
         primaryController: {
           model: 'MultiGrow MGC-Pro 16-Ch',
           serial: 'AG-8842-NZ',
+          intelliLinkId: 'IL-PI-CAMERON-01',
+          usbPort: 'USB-3',
           firmware: 'v2.4.1-LTS',
           wifiSSID: 'Greenhouse_5G_Commercial',
           rssi: -55,
@@ -259,6 +356,8 @@ export const INITIAL_FARMS_DATA: FarmEstate[] = [
         primaryController: {
           model: 'Autogrow EC Mini',
           serial: 'EM-4401-MY',
+          intelliLinkId: 'IL-PI-CAMERON-01',
+          usbPort: 'USB-4',
           firmware: 'v5.0-Rev3',
           wifiSSID: 'Greenhouse_5G_Commercial',
           rssi: -62,
@@ -284,8 +383,10 @@ export const INITIAL_FARMS_DATA: FarmEstate[] = [
           waterTemp: 20.2,
         },
         primaryController: {
-          model: 'Autogrow EC Mini',
-          serial: 'EM-4402-MY',
+          model: 'IntelliDose Controller',
+          serial: 'ID-4402-MY',
+          intelliLinkId: 'IL-PI-CAMERON-01',
+          usbPort: 'Inline-1',
           firmware: 'v5.0-Rev3',
           wifiSSID: 'Greenhouse_5G_Commercial',
           rssi: -66,
@@ -313,6 +414,8 @@ export const INITIAL_FARMS_DATA: FarmEstate[] = [
         primaryController: {
           model: 'Autogrow EC Mini',
           serial: 'EM-4400-HQ',
+          intelliLinkId: 'IL-PI-CAMERON-01',
+          usbPort: 'Inline-2',
           firmware: 'v5.0-Rev3',
           wifiSSID: 'Greenhouse_5G_Commercial',
           rssi: -48,
@@ -340,6 +443,8 @@ export const INITIAL_FARMS_DATA: FarmEstate[] = [
         primaryController: {
           model: 'MultiGrow MGC-Pro 16-Ch',
           serial: 'AG-8840-NZ',
+          intelliLinkId: 'IL-PI-CAMERON-01',
+          usbPort: 'LAN-RS485',
           firmware: 'v2.4.1-LTS',
           wifiSSID: 'Greenhouse_5G_Commercial',
           rssi: -42,
@@ -347,33 +452,6 @@ export const INITIAL_FARMS_DATA: FarmEstate[] = [
           status: 'ONLINE',
           doseCountHour: 0,
           doseCountTotal: 0,
-        },
-      }),
-      buildFacility({
-        id: 'ec-mini-station-standalone',
-        name: 'Direct-Drive EC Mini Station #01',
-        type: 'controller_station',
-        zone: 'Zone 01 · Gutter Header',
-        crop: 'Nutrient Delivery Header',
-        metrics: {
-          ec: 2.1,
-          targetEc: 2.2,
-          ph: 5.8,
-          targetPh: 5.8,
-          vpd: 1.05,
-          vwc: 68.0,
-          waterTemp: 20.0,
-        },
-        primaryController: {
-          model: 'Autogrow EC Mini',
-          serial: 'EM-4405-MY',
-          firmware: 'v5.0-Rev3',
-          wifiSSID: 'Greenhouse_5G_Commercial',
-          rssi: -58,
-          ipAddress: '192.168.10.55',
-          status: 'ONLINE',
-          doseCountHour: 28,
-          doseCountTotal: 840,
         },
       }),
     ],
@@ -405,6 +483,8 @@ export const INITIAL_FARMS_DATA: FarmEstate[] = [
         primaryController: {
           model: 'MultiGrow MGC-Pro 16-Ch',
           serial: 'AG-9101-NZ',
+          intelliLinkId: 'IL-PI-GENTING-01',
+          usbPort: 'USB-1',
           firmware: 'v2.4.1-LTS',
           wifiSSID: 'BerryBay_Mesh_5G',
           rssi: -48,
@@ -430,8 +510,10 @@ export const INITIAL_FARMS_DATA: FarmEstate[] = [
           waterTemp: 19.4,
         },
         primaryController: {
-          model: 'MultiGrow MGC-Pro 16-Ch',
-          serial: 'AG-9102-NZ',
+          model: 'IntelliDose Controller',
+          serial: 'ID-9102-NZ',
+          intelliLinkId: 'IL-PI-GENTING-01',
+          usbPort: 'USB-2',
           firmware: 'v2.4.1-LTS',
           wifiSSID: 'BerryBay_Mesh_5G',
           rssi: -51,
@@ -439,33 +521,6 @@ export const INITIAL_FARMS_DATA: FarmEstate[] = [
           status: 'ONLINE',
           doseCountHour: 36,
           doseCountTotal: 1840,
-        },
-      }),
-      buildFacility({
-        id: 'poly-3',
-        name: 'Japanese Rockmelon High-Tunnel Bay C',
-        type: 'greenhouse',
-        zone: 'Zone C · Melon Dutch Buckets',
-        crop: 'Shizuoka Crown Melon',
-        metrics: {
-          ec: 2.45,
-          targetEc: 2.5,
-          ph: 5.85,
-          targetPh: 5.8,
-          vpd: 1.25,
-          vwc: 60.0,
-          waterTemp: 21.2,
-        },
-        primaryController: {
-          model: 'MultiGrow MGC-Pro 16-Ch',
-          serial: 'AG-9103-NZ',
-          firmware: 'v2.4.1-LTS',
-          wifiSSID: 'BerryBay_Mesh_5G',
-          rssi: -54,
-          ipAddress: '192.168.20.13',
-          status: 'ONLINE',
-          doseCountHour: 30,
-          doseCountTotal: 1560,
         },
       }),
       buildFacility({
@@ -486,6 +541,8 @@ export const INITIAL_FARMS_DATA: FarmEstate[] = [
         primaryController: {
           model: 'Autogrow EC Mini',
           serial: 'EM-5510-MY',
+          intelliLinkId: 'IL-PI-GENTING-01',
+          usbPort: 'USB-3',
           firmware: 'v5.0-Rev3',
           wifiSSID: 'BerryBay_Mesh_5G',
           rssi: -60,
@@ -493,60 +550,6 @@ export const INITIAL_FARMS_DATA: FarmEstate[] = [
           status: 'ONLINE',
           doseCountHour: 22,
           doseCountTotal: 790,
-        },
-      }),
-      buildFacility({
-        id: 'silo-berry-bulk',
-        name: 'Twin Rainwater & Fertigation Silos',
-        type: 'silos',
-        zone: 'Central Water Hub',
-        crop: 'RO & Concentrated A/B',
-        metrics: {
-          ec: 2.6,
-          targetEc: 2.6,
-          ph: 5.7,
-          targetPh: 5.7,
-          vpd: 0.95,
-          vwc: 88.0,
-          waterTemp: 18.5,
-        },
-        primaryController: {
-          model: 'Autogrow EC Mini',
-          serial: 'EM-5500-HQ',
-          firmware: 'v5.0-Rev3',
-          wifiSSID: 'BerryBay_Mesh_5G',
-          rssi: -45,
-          ipAddress: '192.168.20.10',
-          status: 'ONLINE',
-          doseCountHour: 48,
-          doseCountTotal: 3120,
-        },
-      }),
-      buildFacility({
-        id: 'packhouse-berry',
-        name: 'Berry Sorting, Packing & Coldstore Bay',
-        type: 'headhouse',
-        zone: 'Logistics Bay',
-        crop: 'Cold Chain Shipping',
-        metrics: {
-          ec: 0.0,
-          targetEc: 0.0,
-          ph: 7.0,
-          targetPh: 7.0,
-          vpd: 0.75,
-          vwc: 0.0,
-          waterTemp: 14.0,
-        },
-        primaryController: {
-          model: 'MultiGrow MGC-Pro 16-Ch',
-          serial: 'AG-9100-NZ',
-          firmware: 'v2.4.1-LTS',
-          wifiSSID: 'BerryBay_Mesh_5G',
-          rssi: -40,
-          ipAddress: '192.168.20.05',
-          status: 'ONLINE',
-          doseCountHour: 0,
-          doseCountTotal: 0,
         },
       }),
     ],
@@ -576,8 +579,10 @@ export const INITIAL_FARMS_DATA: FarmEstate[] = [
           waterTemp: 17.5,
         },
         primaryController: {
-          model: 'IntelliDose Hub',
+          model: 'IntelliDose Controller',
           serial: 'ID-9901-NZ',
+          intelliLinkId: 'IL-PI-SABAH-01',
+          usbPort: 'USB-1',
           firmware: 'v3.1.0',
           wifiSSID: 'Kundasang_Alpine_WiFi',
           rssi: -44,
@@ -605,6 +610,8 @@ export const INITIAL_FARMS_DATA: FarmEstate[] = [
         primaryController: {
           model: 'Autogrow EC Mini',
           serial: 'EM-6601-MY',
+          intelliLinkId: 'IL-PI-SABAH-01',
+          usbPort: 'USB-2',
           firmware: 'v5.0-Rev3',
           wifiSSID: 'Kundasang_Alpine_WiFi',
           rssi: -58,
@@ -612,87 +619,6 @@ export const INITIAL_FARMS_DATA: FarmEstate[] = [
           status: 'ONLINE',
           doseCountHour: 20,
           doseCountTotal: 610,
-        },
-      }),
-      buildFacility({
-        id: 'microgreens-vertical',
-        name: 'Microgreens High-Density Rack Bay',
-        type: 'beds',
-        zone: 'Rack Zone B',
-        crop: 'Red Amaranth & Pea Shoots',
-        metrics: {
-          ec: 1.35,
-          targetEc: 1.4,
-          ph: 5.82,
-          targetPh: 5.8,
-          vpd: 0.92,
-          vwc: 76.0,
-          waterTemp: 18.0,
-        },
-        primaryController: {
-          model: 'Autogrow EC Mini',
-          serial: 'EM-6602-MY',
-          firmware: 'v5.0-Rev3',
-          wifiSSID: 'Kundasang_Alpine_WiFi',
-          rssi: -52,
-          ipAddress: '192.168.30.24',
-          status: 'ONLINE',
-          doseCountHour: 26,
-          doseCountTotal: 840,
-        },
-      }),
-      buildFacility({
-        id: 'nursery-silo',
-        name: 'Pure Stock Solution Mixing Silo',
-        type: 'silos',
-        zone: 'Alpine Fertigation Skid',
-        crop: 'Seedling Nutrient Formula',
-        metrics: {
-          ec: 2.2,
-          targetEc: 2.2,
-          ph: 5.75,
-          targetPh: 5.75,
-          vpd: 0.95,
-          vwc: 84.0,
-          waterTemp: 16.8,
-        },
-        primaryController: {
-          model: 'Autogrow EC Mini',
-          serial: 'EM-6600-HQ',
-          firmware: 'v5.0-Rev3',
-          wifiSSID: 'Kundasang_Alpine_WiFi',
-          rssi: -49,
-          ipAddress: '192.168.30.10',
-          status: 'ONLINE',
-          doseCountHour: 32,
-          doseCountTotal: 1290,
-        },
-      }),
-      buildFacility({
-        id: 'nursery-lab',
-        name: 'Alpine Research Logistics Station',
-        type: 'headhouse',
-        zone: 'Research Wing',
-        crop: 'Tissue Culture & Germination',
-        metrics: {
-          ec: 0.0,
-          targetEc: 0.0,
-          ph: 7.0,
-          targetPh: 7.0,
-          vpd: 0.8,
-          vwc: 0.0,
-          waterTemp: 15.0,
-        },
-        primaryController: {
-          model: 'MultiGrow MGC-Pro 16-Ch',
-          serial: 'AG-9500-NZ',
-          firmware: 'v2.4.1-LTS',
-          wifiSSID: 'Kundasang_Alpine_WiFi',
-          rssi: -40,
-          ipAddress: '192.168.30.01',
-          status: 'ONLINE',
-          doseCountHour: 0,
-          doseCountTotal: 0,
         },
       }),
     ],

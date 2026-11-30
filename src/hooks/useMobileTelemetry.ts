@@ -4,17 +4,24 @@ import type {
   ActuatorState,
   AlarmEvent,
   AttachedController,
-  AttachedSensor,
   ConnectionMode,
   ControllerModel,
+  ControllerSettings,
   FacilityNode,
   FacilityType,
   FarmEstate,
+  IntelliLinkGateway,
   SensorType,
   TelemetryMetrics,
   ZoneSetpoint,
 } from '../types/telemetry';
-import { INITIAL_FARMS_DATA, SENSOR_SPECS } from '../data/farmsSeed';
+import {
+  buildAutoDiscoveredSensors,
+  DEFAULT_CONTROLLER_SETTINGS,
+  INITIAL_FARMS_DATA,
+  INTELLILINK_GATEWAYS,
+  YIELD_BATCHES,
+} from '../data/farmsSeed';
 import {
   clampDurationSeconds,
   generateCommandUuid,
@@ -43,8 +50,8 @@ export interface LinkControllerInput {
   facilityId: string;
   model: ControllerModel;
   serial: string;
-  endpointUrl: string;
-  token: string;
+  intelliLinkId: string;
+  usbPort: string;
 }
 
 function deriveControllerMetrics(
@@ -70,6 +77,7 @@ function deriveControllerMetrics(
 
 export function useMobileTelemetry() {
   const [farms, setFarms] = useState<FarmEstate[]>(INITIAL_FARMS_DATA);
+  const [gateways, setGateways] = useState<IntelliLinkGateway[]>(INTELLILINK_GATEWAYS);
   const [selectedFarmId, setSelectedFarmId] = useState<string>(INITIAL_FARMS_DATA[0].id);
   const [selectedFacilityId, setSelectedFacilityId] = useState<string>(
     INITIAL_FARMS_DATA[0].facilities[0].id
@@ -109,12 +117,37 @@ export function useMobileTelemetry() {
     [selectedFacility, selectedController]
   );
 
-  // Clear live drift override whenever the operator picks a different controller
   useEffect(() => {
     setMetricsOverride(null);
   }, [selectedController.id, selectedFacility.id, selectedFarm.id]);
 
   const metrics = metricsOverride || baseControllerMetrics;
+
+  // Bluelab safety rule: automatic dosing lockout when readings exceed High/Low thresholds or ATTENTION state
+  const isControllerThresholdLocked = useMemo(() => {
+    const s = selectedController.settings || DEFAULT_CONTROLLER_SETTINGS;
+    if (selectedController.status === 'ATTENTION') return true;
+    const ecBreach =
+      metrics.ec > 0 && (metrics.ec < s.ecLowLimit || metrics.ec > s.ecHighLimit);
+    const phBreach = metrics.ph < s.phLowLimit || metrics.ph > s.phHighLimit;
+    return ecBreach || phBreach;
+  }, [selectedController, metrics.ec, metrics.ph]);
+
+  // Derived attention items across all farms/facilities/controllers
+  const attentionCount = useMemo(
+    () =>
+      farms.reduce(
+        (sum, f) =>
+          sum +
+          f.facilities.reduce(
+            (fs, fac) =>
+              fs + fac.controllers.filter((c) => c.status === 'ATTENTION').length,
+            0
+          ),
+        0
+      ),
+    [farms]
+  );
 
   const setpoint: ZoneSetpoint = useMemo(
     () => ({
@@ -172,6 +205,15 @@ export function useMobileTelemetry() {
     setSelectedControllerId(controllerId);
   }, []);
 
+  const selectControllerByLocation = useCallback(
+    (farmId: string, facilityId: string, controllerId: string) => {
+      setSelectedFarmId(farmId);
+      setSelectedFacilityId(facilityId);
+      setSelectedControllerId(controllerId);
+    },
+    []
+  );
+
   const addFarm = useCallback(
     (input: AddFarmInput): { ok: true; farmId: string } | { ok: false; error: string } => {
       const cleanName = input.name.trim();
@@ -194,6 +236,8 @@ export function useMobileTelemetry() {
       const idSuffix = Date.now().toString().slice(-4);
       const facilityName = input.starterFacilityName?.trim() || 'Venlo Bay 01 · Main Facility';
       const baseSlug = cleanName.split(' ')[0].replace(/[^A-Za-z0-9]/g, '') || 'Autogrow';
+      const ctrlSerial = `ID-${idSuffix}-NZ`;
+      const gwId = `IL-PI-${idSuffix}`;
 
       const starterFac: FacilityNode = {
         id: `fac-${idSuffix}-1`,
@@ -212,9 +256,12 @@ export function useMobileTelemetry() {
         },
         controllers: [
           {
-            id: `EM-${idSuffix}-NZ`,
-            model: input.template === 'starter' ? 'MultiGrow MGC-Pro 16-Ch' : 'Autogrow EC Mini',
-            serial: `EM-${idSuffix}-NZ`,
+            id: ctrlSerial,
+            model:
+              input.template === 'starter' ? 'IntelliDose Controller' : 'Autogrow EC Mini',
+            serial: ctrlSerial,
+            intelliLinkId: gwId,
+            usbPort: 'USB-1',
             firmware: 'v5.0-Rev3',
             wifiSSID: `${baseSlug}_SCADA`,
             rssi: -48,
@@ -223,44 +270,16 @@ export function useMobileTelemetry() {
             doseCountHour: 14,
             doseCountTotal: 80,
             linkMode: 'DEMO_SAFE',
-            sensors: [
-              {
-                id: `sens-${idSuffix}-ec`,
-                name: 'EC Substrate Probe',
-                type: 'ec',
-                value: 1.9,
-                unit: 'mS/cm',
-                pin: 'AN-01',
-                status: 'NORMAL',
-              },
-              {
-                id: `sens-${idSuffix}-ph`,
-                name: 'Glass pH Electrode',
-                type: 'ph',
-                value: 5.85,
-                unit: 'pH',
-                pin: 'AN-02',
-                status: 'NORMAL',
-              },
-              {
-                id: `sens-${idSuffix}-vpd`,
-                name: 'Air Temp & VPD Sensor',
-                type: 'vpd',
-                value: 1.05,
-                unit: 'kPa',
-                pin: 'I2C-1',
-                status: 'NORMAL',
-              },
-              {
-                id: `sens-${idSuffix}-vwc`,
-                name: 'Substrate VWC% Moisture',
-                type: 'vwc',
-                value: 65.0,
-                unit: '%',
-                pin: 'AN-03',
-                status: 'NORMAL',
-              },
-            ],
+            settings: { ...DEFAULT_CONTROLLER_SETTINGS },
+            sensors: buildAutoDiscoveredSensors(
+              ctrlSerial,
+              input.template === 'starter' ? 'IntelliDose Controller' : 'Autogrow EC Mini',
+              1.9,
+              5.85,
+              1.05,
+              65.0,
+              20.4
+            ),
           },
         ],
       };
@@ -276,10 +295,22 @@ export function useMobileTelemetry() {
         facilities: [starterFac],
       };
 
+      const newGw: IntelliLinkGateway = {
+        id: gwId,
+        name: `IntelliLink Pi (${cleanName.split(' ')[0]})`,
+        farmId: newFarm.id,
+        hardware: 'Raspberry Pi 4B · USB/Modbus Hub',
+        firmware: 'EdgeOS v2.1.4',
+        uplink: 'Ethernet LAN',
+        ipAddress: '192.168.50.2',
+        status: 'ONLINE',
+      };
+
       setFarms((prev) => [newFarm, ...prev]);
+      setGateways((prev) => [...prev, newGw]);
       setSelectedFarmId(newFarm.id);
       setSelectedFacilityId(starterFac.id);
-      setSelectedControllerId(starterFac.controllers[0].id);
+      setSelectedControllerId(ctrlSerial);
       return { ok: true, farmId: newFarm.id };
     },
     [farms]
@@ -297,7 +328,8 @@ export function useMobileTelemetry() {
       }
 
       const idSuffix = Date.now().toString().slice(-4);
-      const ctrlSerial = `EM-${idSuffix}-MY`;
+      const ctrlSerial = `ID-${idSuffix}-MY`;
+      const farmGw = gateways.find((g) => g.farmId === farmId) || gateways[0];
       const newFacility: FacilityNode = {
         id: `fac-${idSuffix}`,
         name: cleanName,
@@ -316,8 +348,10 @@ export function useMobileTelemetry() {
         controllers: [
           {
             id: ctrlSerial,
-            model: 'Autogrow EC Mini',
+            model: 'IntelliDose Controller',
             serial: ctrlSerial,
+            intelliLinkId: farmGw.id,
+            usbPort: 'USB-1',
             firmware: 'v5.0-Rev3',
             wifiSSID: 'Autogrow_Edge_WiFi',
             rssi: -50,
@@ -326,26 +360,16 @@ export function useMobileTelemetry() {
             doseCountHour: 10,
             doseCountTotal: 40,
             linkMode: 'DEMO_SAFE',
-            sensors: [
-              {
-                id: `${idSuffix}-ec`,
-                name: 'EC Substrate Probe',
-                type: 'ec',
-                value: 1.85,
-                unit: 'mS/cm',
-                pin: 'AN-01',
-                status: 'NORMAL',
-              },
-              {
-                id: `${idSuffix}-ph`,
-                name: 'Glass pH Electrode',
-                type: 'ph',
-                value: 5.82,
-                unit: 'pH',
-                pin: 'AN-02',
-                status: 'NORMAL',
-              },
-            ],
+            settings: { ...DEFAULT_CONTROLLER_SETTINGS },
+            sensors: buildAutoDiscoveredSensors(
+              ctrlSerial,
+              'IntelliDose Controller',
+              1.85,
+              5.82,
+              1.1,
+              66.0,
+              20.5
+            ),
           },
         ],
       };
@@ -360,10 +384,117 @@ export function useMobileTelemetry() {
       setSelectedControllerId(ctrlSerial);
       return { ok: true, facilityId: newFacility.id };
     },
+    [gateways]
+  );
+
+  // Scan / Pair physical controller via site IntelliLink (Raspberry Pi) into this Facility
+  const linkControllerToFacility = useCallback(
+    (
+      input: LinkControllerInput
+    ): { ok: true; controllerId: string } | { ok: false; error: string } => {
+      const cleanSerial = input.serial.trim().toUpperCase();
+      if (cleanSerial.length < 3) {
+        return { ok: false, error: 'Enter or scan a valid Controller Serial ID.' };
+      }
+
+      const targetFarm = farms.find((f) => f.id === input.farmId);
+      const targetFac = targetFarm?.facilities.find((fac) => fac.id === input.facilityId);
+      const existing = targetFac?.controllers.find(
+        (c) => c.serial.toUpperCase() === cleanSerial
+      );
+      const newId = existing ? existing.id : `${cleanSerial}-${Date.now().toString().slice(-3)}`;
+
+      setFarms((prev) =>
+        prev.map((farm) => {
+          if (farm.id !== input.farmId) return farm;
+          return {
+            ...farm,
+            facilities: farm.facilities.map((fac) => {
+              if (fac.id !== input.facilityId) return fac;
+              if (existing) {
+                return {
+                  ...fac,
+                  controllers: fac.controllers.map((c) =>
+                    c.id === existing.id
+                      ? {
+                          ...c,
+                          model: input.model,
+                          intelliLinkId: input.intelliLinkId,
+                          usbPort: input.usbPort,
+                          status: 'ONLINE',
+                        }
+                      : c
+                  ),
+                };
+              }
+              const newCtrl: AttachedController = {
+                id: newId,
+                model: input.model,
+                serial: cleanSerial,
+                intelliLinkId: input.intelliLinkId,
+                usbPort: input.usbPort,
+                firmware: 'v5.0-Rev3',
+                wifiSSID: 'Autogrow_Edge_WiFi',
+                rssi: -46,
+                ipAddress: `192.168.10.${60 + fac.controllers.length}`,
+                status: 'ONLINE',
+                doseCountHour: 0,
+                doseCountTotal: 0,
+                linkMode: connectionMode === 'CONNECTED' ? 'EDGE_TLS' : 'DEMO_SAFE',
+                settings: { ...DEFAULT_CONTROLLER_SETTINGS },
+                sensors: buildAutoDiscoveredSensors(
+                  newId,
+                  input.model,
+                  fac.metrics.ec || 2.0,
+                  fac.metrics.ph || 5.8,
+                  fac.metrics.vpd || 1.1,
+                  fac.metrics.vwc || 66.0,
+                  fac.metrics.waterTemp || 20.5
+                ),
+              };
+              return { ...fac, controllers: [...fac.controllers, newCtrl] };
+            }),
+          };
+        })
+      );
+
+      setSelectedFarmId(input.farmId);
+      setSelectedFacilityId(input.facilityId);
+      setSelectedControllerId(newId);
+      return { ok: true, controllerId: newId };
+    },
+    [farms, connectionMode]
+  );
+
+  const updateControllerSettings = useCallback(
+    (
+      farmId: string,
+      facilityId: string,
+      controllerId: string,
+      nextSettings: ControllerSettings
+    ) => {
+      setFarms((prev) =>
+        prev.map((farm) => {
+          if (farm.id !== farmId) return farm;
+          return {
+            ...farm,
+            facilities: farm.facilities.map((fac) => {
+              if (fac.id !== facilityId) return fac;
+              return {
+                ...fac,
+                controllers: fac.controllers.map((ctrl) =>
+                  ctrl.id === controllerId ? { ...ctrl, settings: nextSettings } : ctrl
+                ),
+              };
+            }),
+          };
+        })
+      );
+    },
     []
   );
 
-  // Connect either to secure live endpoint or safe simulated demo stream
+  // Connect either to secure live endpoint or safe simulated demo stream (from Profile tab)
   const connectWithConfig = useCallback((rawEndpoint: string, token: string) => {
     stopWs();
     bearerRef.current = token;
@@ -452,7 +583,6 @@ export function useMobileTelemetry() {
     }
   }, []);
 
-  // Load saved config from SecureStore (native Keychain/Keystore) on startup
   useEffect(() => {
     let mounted = true;
     (async () => {
@@ -472,7 +602,7 @@ export function useMobileTelemetry() {
     };
   }, [connectWithConfig]);
 
-  // Safe simulation micro-drift for the currently inspected controller
+  // Safe simulation micro-drift for active controller readings
   useEffect(() => {
     if (connectionMode !== 'DEMO_SAFE') return;
     const interval = setInterval(() => {
@@ -522,140 +652,12 @@ export function useMobileTelemetry() {
     return () => clearInterval(timer);
   }, []);
 
-  const linkControllerDevice = async (input: LinkControllerInput) => {
-    const cleanSerial = input.serial.trim().toUpperCase();
-    if (cleanSerial.length < 3) {
-      return { ok: false as const, error: 'Enter a valid controller serial / device ID.' };
+  const configureConnection = async (rawEndpoint: string, token: string) => {
+    const res = connectWithConfig(rawEndpoint, token);
+    if (res.ok) {
+      await saveSecureConfig(rawEndpoint.trim(), token.trim());
     }
-
-    const res = connectWithConfig(input.endpointUrl, input.token);
-    if (!res.ok) {
-      return res;
-    }
-
-    await saveSecureConfig(input.endpointUrl.trim(), input.token.trim());
-
-    const linkMode = input.endpointUrl.trim() ? 'EDGE_TLS' : 'DEMO_SAFE';
-    const newId = `${cleanSerial}-${Date.now().toString().slice(-3)}`;
-
-    setFarms((prev) =>
-      prev.map((farm) => {
-        if (farm.id !== input.farmId) return farm;
-        return {
-          ...farm,
-          facilities: farm.facilities.map((fac) => {
-            if (fac.id !== input.facilityId) return fac;
-            const existing = fac.controllers.find(
-              (c) => c.serial.toUpperCase() === cleanSerial
-            );
-            if (existing) {
-              return {
-                ...fac,
-                controllers: fac.controllers.map((c) =>
-                  c.id === existing.id
-                    ? { ...c, model: input.model, linkMode, status: 'ONLINE' }
-                    : c
-                ),
-              };
-            }
-            const newCtrl: AttachedController = {
-              id: newId,
-              model: input.model,
-              serial: cleanSerial,
-              firmware: 'v5.0-Rev3',
-              wifiSSID: 'Autogrow_Edge_WiFi',
-              rssi: -46,
-              ipAddress: `192.168.10.${60 + fac.controllers.length}`,
-              status: 'ONLINE',
-              doseCountHour: 0,
-              doseCountTotal: 0,
-              linkMode,
-              sensors: [
-                {
-                  id: `${newId}-s1`,
-                  name: 'EC Substrate Probe',
-                  type: 'ec',
-                  value: fac.metrics.ec || 2.0,
-                  unit: 'mS/cm',
-                  pin: 'AN-01',
-                  status: 'NORMAL',
-                },
-                {
-                  id: `${newId}-s2`,
-                  name: 'Glass pH Electrode',
-                  type: 'ph',
-                  value: fac.metrics.ph || 5.8,
-                  unit: 'pH',
-                  pin: 'AN-02',
-                  status: 'NORMAL',
-                },
-                {
-                  id: `${newId}-s3`,
-                  name: 'Air Temp & VPD Sensor',
-                  type: 'vpd',
-                  value: fac.metrics.vpd || 1.1,
-                  unit: 'kPa',
-                  pin: 'I2C-1',
-                  status: 'NORMAL',
-                },
-              ],
-            };
-            return {
-              ...fac,
-              controllers: [...fac.controllers, newCtrl],
-            };
-          }),
-        };
-      })
-    );
-
-    setSelectedFarmId(input.farmId);
-    setSelectedFacilityId(input.facilityId);
-    const targetFarm = farms.find((f) => f.id === input.farmId);
-    const targetFac = targetFarm?.facilities.find((fac) => fac.id === input.facilityId);
-    const matchedExisting = targetFac?.controllers.find(
-      (c) => c.serial.toUpperCase() === cleanSerial
-    );
-    setSelectedControllerId(matchedExisting ? matchedExisting.id : newId);
-
-    return { ok: true as const, controllerId: matchedExisting ? matchedExisting.id : newId };
-  };
-
-  const attachSensorToController = (
-    farmId: string,
-    facilityId: string,
-    controllerId: string,
-    sensorType: SensorType
-  ) => {
-    const spec = SENSOR_SPECS[sensorType];
-    setFarms((prev) =>
-      prev.map((farm) => {
-        if (farm.id !== farmId) return farm;
-        return {
-          ...farm,
-          facilities: farm.facilities.map((fac) => {
-            if (fac.id !== facilityId) return fac;
-            return {
-              ...fac,
-              controllers: fac.controllers.map((ctrl) => {
-                if (ctrl.id !== controllerId) return ctrl;
-                const nextIdx = ctrl.sensors.length + 1;
-                const newSensor: AttachedSensor = {
-                  id: `sens-${Date.now().toString().slice(-4)}-${nextIdx}`,
-                  name: spec.name,
-                  type: sensorType,
-                  value: spec.defaultVal,
-                  unit: spec.unit,
-                  pin: `${spec.pin}-${nextIdx}`,
-                  status: 'NORMAL',
-                };
-                return { ...ctrl, sensors: [...ctrl.sensors, newSensor] };
-              }),
-            };
-          }),
-        };
-      })
-    );
+    return res;
   };
 
   const resetToDemoMode = async () => {
@@ -667,12 +669,11 @@ export function useMobileTelemetry() {
     actuatorId: ActuatorId,
     requestedSeconds: number
   ): Promise<boolean> => {
-    if (!isAllowedActuator(actuatorId)) {
+    if (!isAllowedActuator(actuatorId) || isControllerThresholdLocked) {
       return false;
     }
     const safeSeconds = clampDurationSeconds(requestedSeconds);
 
-    // Local safe simulation feedback when no physical controller is connected
     if (connectionMode === 'DEMO_SAFE' || !validatedHttpRef.current) {
       setActuators((prev) => ({
         ...prev,
@@ -687,6 +688,7 @@ export function useMobileTelemetry() {
       farm_id: selectedFarm.id,
       zone_id: selectedFacility.zone || selectedFacility.id,
       controller_serial: selectedController.serial,
+      intelli_link_id: selectedController.intelliLinkId,
       actuator_id: actuatorId,
       action: 'RUN_TIMED',
       duration_sec: safeSeconds,
@@ -748,16 +750,21 @@ export function useMobileTelemetry() {
 
   return {
     farms,
+    gateways,
+    yieldBatches: YIELD_BATCHES,
+    attentionCount,
     selectedFarm,
     selectedFacility,
     selectedController,
+    isControllerThresholdLocked,
     selectFarm,
     selectFacility,
     selectController,
+    selectControllerByLocation,
     addFarm,
     addFacility,
-    linkControllerDevice,
-    attachSensorToController,
+    linkControllerToFacility,
+    updateControllerSettings,
     metrics,
     actuators,
     activeAlarms,
@@ -765,6 +772,7 @@ export function useMobileTelemetry() {
     connectionMode,
     endpointUrl,
     hasToken,
+    configureConnection,
     resetToDemoMode,
     triggerActuatorPulse,
     acknowledgeAlarm,
