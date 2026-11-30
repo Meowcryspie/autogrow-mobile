@@ -1022,8 +1022,7 @@ export const AutogrowMobileApp: React.FC = () => {
                 activeOpacity={0.85}
                 style={styles.floatingBackPill}
               >
-                <ArrowLeft size={16} color="#34D399" />
-                <Text style={styles.floatingBackText}>Back</Text>
+                <ArrowLeft size={22} color="#34D399" />
               </TouchableOpacity>
             )}
             {fabAddConfig && (
