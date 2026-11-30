@@ -54,12 +54,16 @@ export interface ControllerSettings {
   ecHighLimit: number;
   phLowLimit: number;
   phHighLimit: number;
+  tempHighLimit: number;
+  autoLockoutOnAlarm: boolean;
+  pushAlertsEnabled: boolean;
   dayStart: string;
   dayStop: string;
 }
 
 export interface AttachedController {
   id: string;
+  label?: string;
   model: ControllerModel;
   serial: string;
   intelliLinkId: string;
@@ -95,9 +99,22 @@ export interface YieldBatchRecord {
   crop: string;
   harvestDate: string;
   totalKg: number;
+  areaSqM: number;
+  cycleDays: number;
   yieldDensity: number;
   gradeAPercent: number;
   avgBrix: number;
+  notes?: string;
+}
+
+export interface OperatorProfile {
+  fullName: string;
+  email: string;
+  organization: string;
+  role: string;
+  tempUnit: '°C' | '°F';
+  ecUnit: 'mS/cm' | 'ppm (500)' | 'ppm (700)';
+  pushNotifications: boolean;
 }
 
 export interface FacilityMetrics {

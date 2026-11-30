@@ -11,17 +11,21 @@ import type {
   FacilityType,
   FarmEstate,
   IntelliLinkGateway,
+  OperatorProfile,
   SensorType,
   TelemetryMetrics,
+  YieldBatchRecord,
   ZoneSetpoint,
 } from '../types/telemetry';
 import {
   buildAutoDiscoveredSensors,
   DEFAULT_CONTROLLER_SETTINGS,
+  DEFAULT_OPERATOR_PROFILE,
   INITIAL_FARMS_DATA,
   INTELLILINK_GATEWAYS,
   YIELD_BATCHES,
 } from '../data/farmsSeed';
+import { calculateHarvestMetrics } from '../utils/qrParser';
 import {
   clampDurationSeconds,
   generateCommandUuid,
@@ -48,10 +52,44 @@ export interface AddFacilityInput {
 export interface LinkControllerInput {
   farmId: string;
   facilityId: string;
+  label?: string;
   model: ControllerModel;
   serial: string;
   intelliLinkId: string;
   usbPort: string;
+}
+
+export interface AddGatewayInput {
+  id: string;
+  name: string;
+  farmId: string;
+  uplink: 'Ethernet LAN' | 'Wi-Fi 2.4 GHz';
+  ipAddress: string;
+}
+
+export interface RecordHarvestInput {
+  batchCode?: string;
+  farmId: string;
+  facilityName: string;
+  crop: string;
+  totalKg: number;
+  areaSqM: number;
+  cycleDays: number;
+  gradeAKg?: number;
+  gradeAPercent?: number;
+  avgBrix?: number;
+  notes?: string;
+}
+
+export interface DerivedThresholdBreach {
+  farmId: string;
+  farmName: string;
+  facilityId: string;
+  facilityName: string;
+  controllerId: string;
+  controllerName: string;
+  controllerSerial: string;
+  reason: string;
 }
 
 function deriveControllerMetrics(
@@ -78,6 +116,11 @@ function deriveControllerMetrics(
 export function useMobileTelemetry() {
   const [farms, setFarms] = useState<FarmEstate[]>(INITIAL_FARMS_DATA);
   const [gateways, setGateways] = useState<IntelliLinkGateway[]>(INTELLILINK_GATEWAYS);
+  const [yieldBatches, setYieldBatches] = useState<YieldBatchRecord[]>(YIELD_BATCHES);
+  const [operatorProfile, setOperatorProfile] = useState<OperatorProfile>(
+    DEFAULT_OPERATOR_PROFILE
+  );
+
   const [selectedFarmId, setSelectedFarmId] = useState<string>(INITIAL_FARMS_DATA[0].id);
   const [selectedFacilityId, setSelectedFacilityId] = useState<string>(
     INITIAL_FARMS_DATA[0].facilities[0].id
@@ -123,31 +166,60 @@ export function useMobileTelemetry() {
 
   const metrics = metricsOverride || baseControllerMetrics;
 
-  // Bluelab safety rule: automatic dosing lockout when readings exceed High/Low thresholds or ATTENTION state
+  // Dynamic evaluation of High/Low alarm limits across all farms & controllers
+  const thresholdBreaches = useMemo<DerivedThresholdBreach[]>(() => {
+    const out: DerivedThresholdBreach[] = [];
+    for (const farm of farms) {
+      for (const fac of farm.facilities) {
+        for (const ctrl of fac.controllers) {
+          const s = ctrl.settings || DEFAULT_CONTROLLER_SETTINGS;
+          const m = deriveControllerMetrics(fac, ctrl);
+          const reasons: string[] = [];
+          if (m.ec > 0 && m.ec < s.ecLowLimit) {
+            reasons.push(`EC ${m.ec.toFixed(2)} < ${s.ecLowLimit.toFixed(1)} mS Low Limit`);
+          }
+          if (m.ec > 0 && m.ec > s.ecHighLimit) {
+            reasons.push(`EC ${m.ec.toFixed(2)} > ${s.ecHighLimit.toFixed(1)} mS High Limit`);
+          }
+          if (m.ph < s.phLowLimit) {
+            reasons.push(`pH ${m.ph.toFixed(2)} < ${s.phLowLimit.toFixed(1)} Low Limit`);
+          }
+          if (m.ph > s.phHighLimit) {
+            reasons.push(`pH ${m.ph.toFixed(2)} > ${s.phHighLimit.toFixed(1)} High Limit`);
+          }
+          if (m.temp_water > s.tempHighLimit) {
+            reasons.push(`Temp ${m.temp_water.toFixed(1)}°C > ${s.tempHighLimit.toFixed(1)}°C Limit`);
+          }
+          if (reasons.length > 0 || ctrl.status === 'ATTENTION') {
+            out.push({
+              farmId: farm.id,
+              farmName: farm.name,
+              facilityId: fac.id,
+              facilityName: fac.name,
+              controllerId: ctrl.id,
+              controllerName: ctrl.label || ctrl.model,
+              controllerSerial: ctrl.serial,
+              reason: reasons.join(' · ') || 'Controller flagged ATTENTION on site',
+            });
+          }
+        }
+      }
+    }
+    return out;
+  }, [farms]);
+
   const isControllerThresholdLocked = useMemo(() => {
     const s = selectedController.settings || DEFAULT_CONTROLLER_SETTINGS;
+    if (!s.autoLockoutOnAlarm) return false;
     if (selectedController.status === 'ATTENTION') return true;
     const ecBreach =
       metrics.ec > 0 && (metrics.ec < s.ecLowLimit || metrics.ec > s.ecHighLimit);
     const phBreach = metrics.ph < s.phLowLimit || metrics.ph > s.phHighLimit;
-    return ecBreach || phBreach;
-  }, [selectedController, metrics.ec, metrics.ph]);
+    const tempBreach = metrics.temp_water > s.tempHighLimit;
+    return ecBreach || phBreach || tempBreach;
+  }, [selectedController, metrics.ec, metrics.ph, metrics.temp_water]);
 
-  // Derived attention items across all farms/facilities/controllers
-  const attentionCount = useMemo(
-    () =>
-      farms.reduce(
-        (sum, f) =>
-          sum +
-          f.facilities.reduce(
-            (fs, fac) =>
-              fs + fac.controllers.filter((c) => c.status === 'ATTENTION').length,
-            0
-          ),
-        0
-      ),
-    [farms]
-  );
+  const attentionCount = thresholdBreaches.length;
 
   const setpoint: ZoneSetpoint = useMemo(
     () => ({
@@ -214,6 +286,7 @@ export function useMobileTelemetry() {
     []
   );
 
+  // ==================== FARM CRUD & RENAME ====================
   const addFarm = useCallback(
     (input: AddFarmInput): { ok: true; farmId: string } | { ok: false; error: string } => {
       const cleanName = input.name.trim();
@@ -257,6 +330,7 @@ export function useMobileTelemetry() {
         controllers: [
           {
             id: ctrlSerial,
+            label: 'Main Zone Controller',
             model:
               input.template === 'starter' ? 'IntelliDose Controller' : 'Autogrow EC Mini',
             serial: ctrlSerial,
@@ -297,9 +371,9 @@ export function useMobileTelemetry() {
 
       const newGw: IntelliLinkGateway = {
         id: gwId,
-        name: `IntelliLink Pi (${cleanName.split(' ')[0]})`,
+        name: `IntelliLink (${cleanName.split(' ')[0]})`,
         farmId: newFarm.id,
-        hardware: 'Raspberry Pi 4B · USB/Modbus Hub',
+        hardware: 'Raspberry Pi 4B · USB/Modbus Bridge',
         firmware: 'EdgeOS v2.1.4',
         uplink: 'Ethernet LAN',
         ipAddress: '192.168.50.2',
@@ -316,6 +390,58 @@ export function useMobileTelemetry() {
     [farms]
   );
 
+  const renameFarm = useCallback(
+    (
+      farmId: string,
+      updates: { name: string; location: string; crop: string }
+    ): { ok: true } | { ok: false; error: string } => {
+      const cleanName = updates.name.trim();
+      if (cleanName.length < 3) {
+        return { ok: false, error: 'Farm name must be at least 3 characters.' };
+      }
+      if (
+        farms.some(
+          (f) => f.id !== farmId && f.name.toLowerCase() === cleanName.toLowerCase()
+        )
+      ) {
+        return { ok: false, error: 'Another farm already uses that name.' };
+      }
+      setFarms((prev) =>
+        prev.map((f) =>
+          f.id === farmId
+            ? {
+                ...f,
+                name: cleanName,
+                location: updates.location.trim() || f.location,
+                crop: updates.crop.trim() || f.crop,
+              }
+            : f
+        )
+      );
+      return { ok: true };
+    },
+    [farms]
+  );
+
+  const deleteFarm = useCallback(
+    (farmId: string): { ok: true } | { ok: false; error: string } => {
+      if (farms.length <= 1) {
+        return { ok: false, error: 'At least one farm estate must remain configured.' };
+      }
+      const nextFarms = farms.filter((f) => f.id !== farmId);
+      setFarms(nextFarms);
+      setGateways((prev) => prev.filter((g) => g.farmId !== farmId));
+      if (selectedFarmId === farmId && nextFarms[0]) {
+        setSelectedFarmId(nextFarms[0].id);
+        setSelectedFacilityId(nextFarms[0].facilities[0]?.id || '');
+        setSelectedControllerId(nextFarms[0].facilities[0]?.controllers[0]?.id || '');
+      }
+      return { ok: true };
+    },
+    [farms, selectedFarmId]
+  );
+
+  // ==================== FACILITY CRUD & RENAME ====================
   const addFacility = useCallback(
     (
       farmId: string,
@@ -348,6 +474,7 @@ export function useMobileTelemetry() {
         controllers: [
           {
             id: ctrlSerial,
+            label: 'Primary Controller',
             model: 'IntelliDose Controller',
             serial: ctrlSerial,
             intelliLinkId: farmGw.id,
@@ -387,7 +514,64 @@ export function useMobileTelemetry() {
     [gateways]
   );
 
-  // Scan / Pair physical controller via site IntelliLink (Raspberry Pi) into this Facility
+  const renameFacility = useCallback(
+    (
+      farmId: string,
+      facilityId: string,
+      updates: { name: string; crop: string; zone: string; type?: FacilityType }
+    ): { ok: true } | { ok: false; error: string } => {
+      const cleanName = updates.name.trim();
+      if (cleanName.length < 2) {
+        return { ok: false, error: 'Facility name must be at least 2 characters.' };
+      }
+      setFarms((prev) =>
+        prev.map((f) =>
+          f.id !== farmId
+            ? f
+            : {
+                ...f,
+                facilities: f.facilities.map((fac) =>
+                  fac.id !== facilityId
+                    ? fac
+                    : {
+                        ...fac,
+                        name: cleanName,
+                        crop: updates.crop.trim() || fac.crop,
+                        zone: updates.zone.trim() || fac.zone,
+                        type: updates.type || fac.type,
+                      }
+                ),
+              }
+        )
+      );
+      return { ok: true };
+    },
+    []
+  );
+
+  const deleteFacility = useCallback(
+    (
+      farmId: string,
+      facilityId: string
+    ): { ok: true } | { ok: false; error: string } => {
+      const farm = farms.find((f) => f.id === farmId);
+      if (!farm || farm.facilities.length <= 1) {
+        return { ok: false, error: 'A farm must keep at least one facility.' };
+      }
+      const nextFacilities = farm.facilities.filter((fac) => fac.id !== facilityId);
+      setFarms((prev) =>
+        prev.map((f) => (f.id === farmId ? { ...f, facilities: nextFacilities } : f))
+      );
+      if (selectedFacilityId === facilityId && nextFacilities[0]) {
+        setSelectedFacilityId(nextFacilities[0].id);
+        setSelectedControllerId(nextFacilities[0].controllers[0]?.id || '');
+      }
+      return { ok: true };
+    },
+    [farms, selectedFacilityId]
+  );
+
+  // ==================== CONTROLLER CRUD, QR LINK & RENAME ====================
   const linkControllerToFacility = useCallback(
     (
       input: LinkControllerInput
@@ -418,6 +602,7 @@ export function useMobileTelemetry() {
                     c.id === existing.id
                       ? {
                           ...c,
+                          label: input.label?.trim() || c.label,
                           model: input.model,
                           intelliLinkId: input.intelliLinkId,
                           usbPort: input.usbPort,
@@ -429,6 +614,7 @@ export function useMobileTelemetry() {
               }
               const newCtrl: AttachedController = {
                 id: newId,
+                label: input.label?.trim() || input.model,
                 model: input.model,
                 serial: cleanSerial,
                 intelliLinkId: input.intelliLinkId,
@@ -466,6 +652,148 @@ export function useMobileTelemetry() {
     [farms, connectionMode]
   );
 
+  const renameController = useCallback(
+    (
+      farmId: string,
+      facilityId: string,
+      controllerId: string,
+      updates: { label: string; usbPort?: string; intelliLinkId?: string }
+    ): { ok: true } | { ok: false; error: string } => {
+      const cleanLabel = updates.label.trim();
+      if (cleanLabel.length < 2) {
+        return { ok: false, error: 'Controller name must be at least 2 characters.' };
+      }
+      setFarms((prev) =>
+        prev.map((farm) =>
+          farm.id !== farmId
+            ? farm
+            : {
+                ...farm,
+                facilities: farm.facilities.map((fac) =>
+                  fac.id !== facilityId
+                    ? fac
+                    : {
+                        ...fac,
+                        controllers: fac.controllers.map((c) =>
+                          c.id !== controllerId
+                            ? c
+                            : {
+                                ...c,
+                                label: cleanLabel,
+                                usbPort: updates.usbPort || c.usbPort,
+                                intelliLinkId: updates.intelliLinkId || c.intelliLinkId,
+                              }
+                        ),
+                      }
+                ),
+              }
+        )
+      );
+      return { ok: true };
+    },
+    []
+  );
+
+  const deleteController = useCallback(
+    (
+      farmId: string,
+      facilityId: string,
+      controllerId: string
+    ): { ok: true } | { ok: false; error: string } => {
+      const farm = farms.find((f) => f.id === farmId);
+      const fac = farm?.facilities.find((fc) => fc.id === facilityId);
+      if (!fac || fac.controllers.length <= 1) {
+        return {
+          ok: false,
+          error: 'Each facility must retain at least one linked controller.',
+        };
+      }
+      const nextCtrls = fac.controllers.filter((c) => c.id !== controllerId);
+      setFarms((prev) =>
+        prev.map((f) =>
+          f.id !== farmId
+            ? f
+            : {
+                ...f,
+                facilities: f.facilities.map((fc) =>
+                  fc.id !== facilityId ? fc : { ...fc, controllers: nextCtrls }
+                ),
+              }
+        )
+      );
+      if (selectedControllerId === controllerId && nextCtrls[0]) {
+        setSelectedControllerId(nextCtrls[0].id);
+      }
+      return { ok: true };
+    },
+    [farms, selectedControllerId]
+  );
+
+  // ==================== INTELLILINK GATEWAY CRUD & RENAME ====================
+  const addGateway = useCallback(
+    (input: AddGatewayInput): { ok: true } | { ok: false; error: string } => {
+      const cleanId = input.id.trim().toUpperCase();
+      const cleanName = input.name.trim();
+      if (cleanId.length < 3 || cleanName.length < 2) {
+        return { ok: false, error: 'Enter a valid Gateway ID and display name.' };
+      }
+      if (gateways.some((g) => g.id.toUpperCase() === cleanId)) {
+        return { ok: false, error: 'A Gateway with this ID already exists.' };
+      }
+      const created: IntelliLinkGateway = {
+        id: cleanId,
+        name: cleanName,
+        farmId: input.farmId,
+        hardware: 'Raspberry Pi 4B · USB/Modbus Bridge',
+        firmware: 'EdgeOS v2.1.4',
+        uplink: input.uplink,
+        ipAddress: input.ipAddress.trim() || '192.168.10.2',
+        status: 'ONLINE',
+      };
+      setGateways((prev) => [...prev, created]);
+      return { ok: true };
+    },
+    [gateways]
+  );
+
+  const renameGateway = useCallback(
+    (
+      gatewayId: string,
+      updates: { name: string; ipAddress: string; farmId: string }
+    ): { ok: true } | { ok: false; error: string } => {
+      const cleanName = updates.name.trim();
+      if (cleanName.length < 2) {
+        return { ok: false, error: 'Gateway name must be at least 2 characters.' };
+      }
+      setGateways((prev) =>
+        prev.map((g) =>
+          g.id !== gatewayId
+            ? g
+            : {
+                ...g,
+                name: cleanName,
+                ipAddress: updates.ipAddress.trim() || g.ipAddress,
+                farmId: updates.farmId || g.farmId,
+              }
+        )
+      );
+      return { ok: true };
+    },
+    []
+  );
+
+  const deleteGateway = useCallback(
+    (gatewayId: string): { ok: true } | { ok: false; error: string } => {
+      if (gateways.length <= 1) {
+        return { ok: false, error: 'Keep at least one IntelliLink gateway registered.' };
+      }
+      setGateways((prev) => prev.filter((g) => g.id !== gatewayId));
+      return { ok: true };
+    },
+    [gateways]
+  );
+
+  // ==================== CONTROLLER SETTINGS & ALARM THRESHOLDS ====================
   const updateControllerSettings = useCallback(
     (
       farmId: string,
@@ -482,9 +810,21 @@ export function useMobileTelemetry() {
               if (fac.id !== facilityId) return fac;
               return {
                 ...fac,
-                controllers: fac.controllers.map((ctrl) =>
-                  ctrl.id === controllerId ? { ...ctrl, settings: nextSettings } : ctrl
-                ),
+                controllers: fac.controllers.map((ctrl) => {
+                  if (ctrl.id !== controllerId) return ctrl;
+                  const m = deriveControllerMetrics(fac, ctrl);
+                  const stillOut =
+                    (m.ec > 0 &&
+                      (m.ec < nextSettings.ecLowLimit || m.ec > nextSettings.ecHighLimit)) ||
+                    m.ph < nextSettings.phLowLimit ||
+                    m.ph > nextSettings.phHighLimit ||
+                    m.temp_water > nextSettings.tempHighLimit;
+                  return {
+                    ...ctrl,
+                    status: stillOut ? 'ATTENTION' : 'ONLINE',
+                    settings: nextSettings,
+                  };
+                }),
               };
             }),
           };
@@ -494,7 +834,95 @@ export function useMobileTelemetry() {
     []
   );
 
-  // Connect either to secure live endpoint or safe simulated demo stream (from Profile tab)
+  // ==================== HARVEST YIELD CRUD & CALCULATION ====================
+  const addYieldBatch = useCallback(
+    (input: RecordHarvestInput): { ok: true } | { ok: false; error: string } => {
+      if (!input.crop.trim() || !input.facilityName.trim()) {
+        return { ok: false, error: 'Crop and facility name are required.' };
+      }
+      if (input.totalKg <= 0 || input.areaSqM <= 0) {
+        return { ok: false, error: 'Harvest weight (kg) and area (m²) must be greater than 0.' };
+      }
+      const calc = calculateHarvestMetrics({
+        totalKg: input.totalKg,
+        areaSqM: input.areaSqM,
+        cycleDays: input.cycleDays,
+        gradeAKg: input.gradeAKg,
+        gradeAPercent: input.gradeAPercent,
+      });
+      const idSuffix = Date.now().toString().slice(-4);
+      const record: YieldBatchRecord = {
+        id: `batch-${idSuffix}`,
+        batchCode:
+          input.batchCode?.trim().toUpperCase() ||
+          `2026-B${yieldBatches.length + 1}-${input.crop.trim().slice(0, 3).toUpperCase()}`,
+        farmId: input.farmId,
+        facilityName: input.facilityName.trim(),
+        crop: input.crop.trim(),
+        harvestDate: new Date().toISOString().split('T')[0],
+        totalKg: calc.totalKg,
+        areaSqM: calc.areaSqM,
+        cycleDays: calc.cycleDays,
+        yieldDensity: calc.yieldDensity,
+        gradeAPercent: calc.gradeAPercent,
+        avgBrix: Number((input.avgBrix || 7.5).toFixed(1)),
+        notes: input.notes?.trim() || 'Recorded via Autogrow Mobile Yield Calculator.',
+      };
+      setYieldBatches((prev) => [record, ...prev]);
+      return { ok: true };
+    },
+    [yieldBatches.length]
+  );
+
+  const updateYieldBatch = useCallback(
+    (
+      batchId: string,
+      updates: { crop: string; totalKg: number; areaSqM: number; gradeAPercent: number }
+    ) => {
+      setYieldBatches((prev) =>
+        prev.map((b) => {
+          if (b.id !== batchId) return b;
+          const calc = calculateHarvestMetrics({
+            totalKg: updates.totalKg,
+            areaSqM: updates.areaSqM,
+            cycleDays: b.cycleDays,
+            gradeAPercent: updates.gradeAPercent,
+          });
+          return {
+            ...b,
+            crop: updates.crop.trim() || b.crop,
+            totalKg: calc.totalKg,
+            areaSqM: calc.areaSqM,
+            yieldDensity: calc.yieldDensity,
+            gradeAPercent: calc.gradeAPercent,
+          };
+        })
+      );
+    },
+    []
+  );
+
+  const deleteYieldBatch = useCallback((batchId: string) => {
+    setYieldBatches((prev) => prev.filter((b) => b.id !== batchId));
+  }, []);
+
+  // ==================== USER PROFILE & TECHNICIAN TLS CONNECTION ====================
+  const updateOperatorProfile = useCallback(
+    (nextProfile: OperatorProfile): { ok: true } | { ok: false; error: string } => {
+      if (nextProfile.fullName.trim().length < 2) {
+        return { ok: false, error: 'Name must be at least 2 characters.' };
+      }
+      setOperatorProfile({
+        ...nextProfile,
+        fullName: nextProfile.fullName.trim(),
+        email: nextProfile.email.trim(),
+        organization: nextProfile.organization.trim(),
+      });
+      return { ok: true };
+    },
+    []
+  );
+
   const connectWithConfig = useCallback((rawEndpoint: string, token: string) => {
     stopWs();
     bearerRef.current = token;
@@ -521,10 +949,7 @@ export function useMobileTelemetry() {
       const ws = new WebSocket(check.wsUrl);
       wsRef.current = ws;
 
-      ws.onopen = () => {
-        setConnectionMode('CONNECTED');
-      };
-
+      ws.onopen = () => setConnectionMode('CONNECTED');
       ws.onmessage = (event) => {
         try {
           const data = JSON.parse(String(event.data));
@@ -564,18 +989,12 @@ export function useMobileTelemetry() {
             if (Array.isArray(data.active_alarms)) setActiveAlarms(data.active_alarms);
           }
         } catch {
-          // ignore malformed telemetry frames
+          // ignore malformed frames
         }
       };
-
-      ws.onerror = () => {
-        setConnectionMode('OFFLINE');
-      };
-
-      ws.onclose = () => {
+      ws.onerror = () => setConnectionMode('OFFLINE');
+      ws.onclose = () =>
         setConnectionMode((curr) => (curr === 'DEMO_SAFE' ? 'DEMO_SAFE' : 'OFFLINE'));
-      };
-
       return { ok: true as const };
     } catch {
       setConnectionMode('OFFLINE');
@@ -589,9 +1008,7 @@ export function useMobileTelemetry() {
       try {
         const saved = await loadSecureConfig();
         if (!mounted) return;
-        if (saved.endpoint) {
-          connectWithConfig(saved.endpoint, saved.token);
-        }
+        if (saved.endpoint) connectWithConfig(saved.endpoint, saved.token);
       } catch {
         // stay safely in DEMO_SAFE mode
       }
@@ -602,7 +1019,6 @@ export function useMobileTelemetry() {
     };
   }, [connectWithConfig]);
 
-  // Safe simulation micro-drift for active controller readings
   useEffect(() => {
     if (connectionMode !== 'DEMO_SAFE') return;
     const interval = setInterval(() => {
@@ -629,7 +1045,6 @@ export function useMobileTelemetry() {
     return () => clearInterval(interval);
   }, [connectionMode, baseControllerMetrics]);
 
-  // Bounded 1s countdown ticker for locally simulated actuator pulses
   useEffect(() => {
     const timer = setInterval(() => {
       setActuators((prev) => {
@@ -654,9 +1069,7 @@ export function useMobileTelemetry() {
 
   const configureConnection = async (rawEndpoint: string, token: string) => {
     const res = connectWithConfig(rawEndpoint, token);
-    if (res.ok) {
-      await saveSecureConfig(rawEndpoint.trim(), token.trim());
-    }
+    if (res.ok) await saveSecureConfig(rawEndpoint.trim(), token.trim());
     return res;
   };
 
@@ -669,9 +1082,7 @@ export function useMobileTelemetry() {
     actuatorId: ActuatorId,
     requestedSeconds: number
   ): Promise<boolean> => {
-    if (!isAllowedActuator(actuatorId) || isControllerThresholdLocked) {
-      return false;
-    }
+    if (!isAllowedActuator(actuatorId) || isControllerThresholdLocked) return false;
     const safeSeconds = clampDurationSeconds(requestedSeconds);
 
     if (connectionMode === 'DEMO_SAFE' || !validatedHttpRef.current) {
@@ -692,7 +1103,7 @@ export function useMobileTelemetry() {
       actuator_id: actuatorId,
       action: 'RUN_TIMED',
       duration_sec: safeSeconds,
-      issued_by: 'autogrow-mobile-operator',
+      issued_by: operatorProfile.email || 'autogrow-mobile-operator',
       created_at: new Date(now).toISOString(),
       expires_at: new Date(now + 10000).toISOString(),
     };
@@ -702,9 +1113,7 @@ export function useMobileTelemetry() {
 
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (bearerRef.current) {
-        headers.Authorization = `Bearer ${bearerRef.current}`;
-      }
+      if (bearerRef.current) headers.Authorization = `Bearer ${bearerRef.current}`;
       const res = await fetch(`${validatedHttpRef.current}/api/commands`, {
         method: 'POST',
         headers,
@@ -733,9 +1142,7 @@ export function useMobileTelemetry() {
     const timeoutId = setTimeout(() => controller.abort(), 5000);
     try {
       const headers: Record<string, string> = {};
-      if (bearerRef.current) {
-        headers.Authorization = `Bearer ${bearerRef.current}`;
-      }
+      if (bearerRef.current) headers.Authorization = `Bearer ${bearerRef.current}`;
       await fetch(`${validatedHttpRef.current}/api/alarms/${encodeURIComponent(alarmId)}/ack`, {
         method: 'POST',
         headers,
@@ -751,8 +1158,10 @@ export function useMobileTelemetry() {
   return {
     farms,
     gateways,
-    yieldBatches: YIELD_BATCHES,
+    yieldBatches,
+    operatorProfile,
     attentionCount,
+    thresholdBreaches,
     selectedFarm,
     selectedFacility,
     selectedController,
@@ -762,9 +1171,22 @@ export function useMobileTelemetry() {
     selectController,
     selectControllerByLocation,
     addFarm,
+    renameFarm,
+    deleteFarm,
     addFacility,
+    renameFacility,
+    deleteFacility,
     linkControllerToFacility,
+    renameController,
+    deleteController,
+    addGateway,
+    renameGateway,
+    deleteGateway,
     updateControllerSettings,
+    addYieldBatch,
+    updateYieldBatch,
+    deleteYieldBatch,
+    updateOperatorProfile,
     metrics,
     actuators,
     activeAlarms,

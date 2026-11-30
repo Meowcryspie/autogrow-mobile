@@ -12,7 +12,6 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   ArrowLeft,
   Bell,
-  CircleCheck,
   Cpu,
   Droplet,
   Layers,
@@ -28,16 +27,20 @@ import { EcGaugeSvg } from '../components/graphics/NativeGraphics';
 import {
   AddFarmView,
   ControllersListView,
-  DeviceHubView,
   FacilitiesListView,
   FarmsHomeView,
   LinkControllerView,
+} from '../components/HierarchyScreens';
+import {
+  AlarmsView,
+  DeviceHubView,
   ProfileView,
   YieldTabView,
-} from '../components/HierarchyScreens';
+} from '../components/TabScreens';
 import type {
   ActuatorId,
   AttachedSensor,
+  ControllerSettings,
   DosingMode,
   ScreenTab,
 } from '../types/telemetry';
@@ -52,7 +55,9 @@ export const AutogrowMobileApp: React.FC = () => {
     farms,
     gateways,
     yieldBatches,
+    operatorProfile,
     attentionCount,
+    thresholdBreaches,
     selectedFarm,
     selectedFacility,
     selectedController,
@@ -62,9 +67,22 @@ export const AutogrowMobileApp: React.FC = () => {
     selectController,
     selectControllerByLocation,
     addFarm,
+    renameFarm,
+    deleteFarm,
     addFacility,
+    renameFacility,
+    deleteFacility,
     linkControllerToFacility,
+    renameController,
+    deleteController,
+    addGateway,
+    renameGateway,
+    deleteGateway,
     updateControllerSettings,
+    addYieldBatch,
+    updateYieldBatch,
+    deleteYieldBatch,
+    updateOperatorProfile,
     metrics,
     actuators,
     activeAlarms,
@@ -78,7 +96,6 @@ export const AutogrowMobileApp: React.FC = () => {
     acknowledgeAlarm,
   } = useMobileTelemetry();
 
-  // Farms is the default main page (center tab of bottom nav: Device | Yield | Farms | Alarms | Profile)
   const [activeScreen, setActiveScreen] = useState<ScreenTab>('farms');
   const [dosingMode, setDosingMode] = useState<DosingMode>('Auto');
   const [selectedStage, setSelectedStage] = useState<string>('Bloom');
@@ -91,7 +108,6 @@ export const AutogrowMobileApp: React.FC = () => {
     setShowControllerConfig(false);
   }, [setpoint.target_ec, selectedFacility.id, selectedController.id]);
 
-  // Mandatory Two-Step Safety Confirmation before any pump/valve command
   const [pendingPulse, setPendingPulse] = useState<{
     actuatorId: ActuatorId;
     label: string;
@@ -179,12 +195,20 @@ export const AutogrowMobileApp: React.FC = () => {
   };
 
   const ctrlSettings = selectedController.settings;
+  const totalAlarmsBadge = activeAlarms.length + thresholdBreaches.length;
+
+  const patchCtrlSettings = (patch: Partial<ControllerSettings>) => {
+    updateControllerSettings(selectedFarm.id, selectedFacility.id, selectedController.id, {
+      ...ctrlSettings,
+      ...patch,
+    });
+  };
 
   return (
     <SafeAreaView style={[styles.safeRoot, isWideWeb && styles.wideRoot]}>
       <View style={[styles.phoneContainer, isWideWeb && styles.phoneDesktopFrame]}>
         <ScrollView style={styles.scrollBody} contentContainerStyle={styles.scrollContent}>
-          {/* ================= TAB 1: DEVICE (INTELLILINK GATEWAYS) ================= */}
+          {/* ================= TAB 1: DEVICE (INTELLILINK GATEWAY CRUD) ================= */}
           {activeScreen === 'device' && (
             <DeviceHubView
               farms={farms}
@@ -193,15 +217,24 @@ export const AutogrowMobileApp: React.FC = () => {
                 selectControllerByLocation(farmId, facilityId, controllerId);
                 setActiveScreen('controller_detail');
               }}
+              onAddGateway={addGateway}
+              onRenameGateway={renameGateway}
+              onDeleteGateway={deleteGateway}
             />
           )}
 
-          {/* ================= TAB 2: YIELD (HARVEST ANALYTICS) ================= */}
+          {/* ================= TAB 2: YIELD CALCULATOR & LOG CRUD ================= */}
           {activeScreen === 'yield' && (
-            <YieldTabView farms={farms} batches={yieldBatches} />
+            <YieldTabView
+              farms={farms}
+              batches={yieldBatches}
+              onAddBatch={addYieldBatch}
+              onUpdateBatch={updateYieldBatch}
+              onDeleteBatch={deleteYieldBatch}
+            />
           )}
 
-          {/* ================= TAB 3 (DEFAULT MAIN): FARMS ================= */}
+          {/* ================= TAB 3 (DEFAULT): FARMS CRUD ================= */}
           {activeScreen === 'farms' && (
             <FarmsHomeView
               farms={farms}
@@ -215,24 +248,24 @@ export const AutogrowMobileApp: React.FC = () => {
                 setActiveScreen('facilities');
               }}
               onOpenAddFarm={() => setActiveScreen('add_farm')}
+              onRenameFarm={renameFarm}
+              onDeleteFarm={deleteFarm}
             />
           )}
 
-          {/* ================= ADD FARM / PLACE SCREEN ================= */}
+          {/* ================= ADD FARM / PLACE ================= */}
           {activeScreen === 'add_farm' && (
             <AddFarmView
               onBack={() => setActiveScreen('farms')}
               onCreateFarm={(input) => {
                 const res = addFarm(input);
-                if (res.ok) {
-                  setActiveScreen('facilities');
-                }
+                if (res.ok) setActiveScreen('facilities');
                 return res;
               }}
             />
           )}
 
-          {/* ================= DRILL-DOWN LEVEL 2: FACILITIES ================= */}
+          {/* ================= FACILITIES CRUD ================= */}
           {activeScreen === 'facilities' && (
             <FacilitiesListView
               farm={selectedFarm}
@@ -243,15 +276,15 @@ export const AutogrowMobileApp: React.FC = () => {
               }}
               onAddFacility={(farmId, input) => {
                 const res = addFacility(farmId, input);
-                if (res.ok) {
-                  setActiveScreen('controllers');
-                }
+                if (res.ok) setActiveScreen('controllers');
                 return res;
               }}
+              onRenameFacility={renameFacility}
+              onDeleteFacility={deleteFacility}
             />
           )}
 
-          {/* ================= DRILL-DOWN LEVEL 3: CONTROLLERS ================= */}
+          {/* ================= CONTROLLERS CRUD & QR LINK ================= */}
           {activeScreen === 'controllers' && (
             <ControllersListView
               farm={selectedFarm}
@@ -264,10 +297,11 @@ export const AutogrowMobileApp: React.FC = () => {
                 setActiveScreen('controller_detail');
               }}
               onOpenLinkController={() => setActiveScreen('link_controller')}
+              onRenameController={renameController}
+              onDeleteController={deleteController}
             />
           )}
 
-          {/* ================= LINK CONTROLLER VIA INTELLILINK (WITHIN FACILITY) ================= */}
           {activeScreen === 'link_controller' && (
             <LinkControllerView
               farm={selectedFarm}
@@ -276,15 +310,13 @@ export const AutogrowMobileApp: React.FC = () => {
               onBack={() => setActiveScreen('controllers')}
               onLink={(input) => {
                 const res = linkControllerToFacility(input);
-                if (res.ok) {
-                  setActiveScreen('controller_detail');
-                }
+                if (res.ok) setActiveScreen('controller_detail');
                 return res;
               }}
             />
           )}
 
-          {/* ================= DRILL-DOWN LEVEL 4: CONTROLLER (CONTROLS ABOVE -> SENSOR READINGS BELOW) ================= */}
+          {/* ================= CONTROLLER DETAIL (CONTROLS ABOVE -> SENSORS BELOW) ================= */}
           {activeScreen === 'controller_detail' && (
             <View style={styles.screenGap}>
               <View style={styles.rowBetweenCenter}>
@@ -311,18 +343,19 @@ export const AutogrowMobileApp: React.FC = () => {
                 </View>
               </View>
 
-              {/* Controller & IntelliLink Identity Card (No +Attach Sensor or Link Edge/OTA buttons) */}
               <View style={styles.scopeBanner}>
                 <Text style={styles.scopePathText}>
                   {selectedFarm.name} › {selectedFacility.name}
                 </Text>
                 <View style={styles.rowBetweenCenter}>
-                  <Text style={styles.scopeCtrlTitle}>{selectedController.model}</Text>
+                  <Text style={styles.scopeCtrlTitle}>
+                    {selectedController.label || selectedController.model}
+                  </Text>
                   <Text style={styles.scopeCtrlMeta}>{selectedController.serial}</Text>
                 </View>
                 <Text style={{ fontSize: 11, color: '#CBD5E1' }}>
-                  Bridged via {selectedController.intelliLinkId} ({selectedController.usbPort}) · IP{' '}
-                  {selectedController.ipAddress} · FW {selectedController.firmware}
+                  {selectedController.model} · Bridged via {selectedController.intelliLinkId} (
+                  {selectedController.usbPort})
                 </Text>
                 <View style={[styles.rowBetweenCenter, { marginTop: 4 }]}>
                   <View
@@ -363,34 +396,27 @@ export const AutogrowMobileApp: React.FC = () => {
                   >
                     <Sliders size={11} color="#34D399" />
                     <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#FFFFFF' }}>
-                      {showControllerConfig ? 'Hide Config' : 'Config & Wiring'}
+                      {showControllerConfig ? 'Hide Config' : 'Config & Alarm Limits'}
                     </Text>
                   </TouchableOpacity>
                 </View>
               </View>
 
-              {/* Expandable Edenic-style Device Settings & Wiring Diagram Panel */}
+              {/* Editable Controller Config & High/Low Alarm Cutoffs */}
               {showControllerConfig && (
                 <View style={styles.whiteCard}>
                   <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#111827', marginBottom: 6 }}>
-                    Controller Dosing Profile & Wiring Pinout
+                    Dosing Profile, Alarm Limits & Pinout
                   </Text>
                   <Text style={[styles.inputLabel, { marginTop: 4 }]}>Dosing Method</Text>
-                  <View style={styles.presetRow}>
+                  <View style={[styles.presetRow, { marginBottom: 10 }]}>
                     {(['Sequential', 'Proportional'] as const).map((pattern) => {
                       const active = ctrlSettings.dosingPattern === pattern;
                       return (
                         <TouchableOpacity
                           key={pattern}
                           style={[styles.presetBtn, active && styles.presetBtnActive]}
-                          onPress={() =>
-                            updateControllerSettings(
-                              selectedFarm.id,
-                              selectedFacility.id,
-                              selectedController.id,
-                              { ...ctrlSettings, dosingPattern: pattern }
-                            )
-                          }
+                          onPress={() => patchCtrlSettings({ dosingPattern: pattern })}
                         >
                           <Text style={[styles.presetText, active && styles.presetTextActive]}>
                             {pattern}
@@ -400,15 +426,113 @@ export const AutogrowMobileApp: React.FC = () => {
                     })}
                   </View>
 
-                  <Text style={[styles.mutedSmall, { marginTop: 8 }]}>
-                    Dose Interval: {ctrlSettings.doseIntervalSec}s · Day Cycle:{' '}
-                    {ctrlSettings.dayStart}–{ctrlSettings.dayStop}
-                  </Text>
-                  <Text style={[styles.mutedSmall, { marginTop: 2 }]}>
-                    Safety Cutoffs: EC {ctrlSettings.ecLowLimit.toFixed(1)}–
-                    {ctrlSettings.ecHighLimit.toFixed(1)} mS · pH{' '}
-                    {ctrlSettings.phLowLimit.toFixed(1)}–{ctrlSettings.phHighLimit.toFixed(1)}
-                  </Text>
+                  <View style={{ gap: 8 }}>
+                    <View style={styles.rowBetweenCenter}>
+                      <Text style={styles.inputLabel}>EC Low / High Alarm (mS)</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <TouchableOpacity
+                          style={styles.stepCircleBtn}
+                          onPress={() =>
+                            patchCtrlSettings({
+                              ecLowLimit: Number(Math.max(0.2, ctrlSettings.ecLowLimit - 0.1).toFixed(1)),
+                            })
+                          }
+                        >
+                          <Text style={styles.stepCircleText}>-</Text>
+                        </TouchableOpacity>
+                        <Text style={styles.monoSmall}>{ctrlSettings.ecLowLimit.toFixed(1)}</Text>
+                        <TouchableOpacity
+                          style={styles.stepCircleBtn}
+                          onPress={() =>
+                            patchCtrlSettings({
+                              ecLowLimit: Number(
+                                Math.min(ctrlSettings.ecHighLimit - 0.2, ctrlSettings.ecLowLimit + 0.1).toFixed(1)
+                              ),
+                            })
+                          }
+                        >
+                          <Text style={styles.stepCircleText}>+</Text>
+                        </TouchableOpacity>
+                        <Text style={styles.mutedSmall}>to</Text>
+                        <TouchableOpacity
+                          style={styles.stepCircleBtn}
+                          onPress={() =>
+                            patchCtrlSettings({
+                              ecHighLimit: Number(
+                                Math.max(ctrlSettings.ecLowLimit + 0.2, ctrlSettings.ecHighLimit - 0.1).toFixed(1)
+                              ),
+                            })
+                          }
+                        >
+                          <Text style={styles.stepCircleText}>-</Text>
+                        </TouchableOpacity>
+                        <Text style={styles.monoSmall}>{ctrlSettings.ecHighLimit.toFixed(1)}</Text>
+                        <TouchableOpacity
+                          style={styles.stepCircleBtn}
+                          onPress={() =>
+                            patchCtrlSettings({
+                              ecHighLimit: Number(Math.min(5.0, ctrlSettings.ecHighLimit + 0.1).toFixed(1)),
+                            })
+                          }
+                        >
+                          <Text style={styles.stepCircleText}>+</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+
+                    <View style={styles.rowBetweenCenter}>
+                      <Text style={styles.inputLabel}>pH Low / High Alarm</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <TouchableOpacity
+                          style={styles.stepCircleBtn}
+                          onPress={() =>
+                            patchCtrlSettings({
+                              phLowLimit: Number(Math.max(4.0, ctrlSettings.phLowLimit - 0.1).toFixed(1)),
+                            })
+                          }
+                        >
+                          <Text style={styles.stepCircleText}>-</Text>
+                        </TouchableOpacity>
+                        <Text style={styles.monoSmall}>{ctrlSettings.phLowLimit.toFixed(1)}</Text>
+                        <TouchableOpacity
+                          style={styles.stepCircleBtn}
+                          onPress={() =>
+                            patchCtrlSettings({
+                              phLowLimit: Number(
+                                Math.min(ctrlSettings.phHighLimit - 0.2, ctrlSettings.phLowLimit + 0.1).toFixed(1)
+                              ),
+                            })
+                          }
+                        >
+                          <Text style={styles.stepCircleText}>+</Text>
+                        </TouchableOpacity>
+                        <Text style={styles.mutedSmall}>to</Text>
+                        <TouchableOpacity
+                          style={styles.stepCircleBtn}
+                          onPress={() =>
+                            patchCtrlSettings({
+                              phHighLimit: Number(
+                                Math.max(ctrlSettings.phLowLimit + 0.2, ctrlSettings.phHighLimit - 0.1).toFixed(1)
+                              ),
+                            })
+                          }
+                        >
+                          <Text style={styles.stepCircleText}>-</Text>
+                        </TouchableOpacity>
+                        <Text style={styles.monoSmall}>{ctrlSettings.phHighLimit.toFixed(1)}</Text>
+                        <TouchableOpacity
+                          style={styles.stepCircleBtn}
+                          onPress={() =>
+                            patchCtrlSettings({
+                              phHighLimit: Number(Math.min(8.5, ctrlSettings.phHighLimit + 0.1).toFixed(1)),
+                            })
+                          }
+                        >
+                          <Text style={styles.stepCircleText}>+</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                  </View>
 
                   <View
                     style={{
@@ -432,7 +556,7 @@ export const AutogrowMobileApp: React.FC = () => {
                 </View>
               )}
 
-              {/* ==================== ABOVE: DOSING & CONTROLLER CONTROLS ==================== */}
+              {/* ==================== ABOVE: CONTROLLER & DOSING CONTROLS ==================== */}
               <View style={styles.rowBetweenCenter}>
                 <Text style={styles.sectionHeading}>Controller & Dosing Controls</Text>
                 <Text style={styles.monoSmall}>{selectedController.doseCountHour} DC/h</Text>
@@ -460,7 +584,6 @@ export const AutogrowMobileApp: React.FC = () => {
                 </View>
               )}
 
-              {/* Dosing Mode Interlock Switch */}
               <View style={[styles.whiteCard, styles.rowBetweenCenter]}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                   <Lock size={14} color="#374151" />
@@ -482,9 +605,7 @@ export const AutogrowMobileApp: React.FC = () => {
                         ]}
                         onPress={() => setDosingMode(mode)}
                       >
-                        <Text
-                          style={[styles.modeChipText, active && { color: '#FFFFFF' }]}
-                        >
+                        <Text style={[styles.modeChipText, active && { color: '#FFFFFF' }]}>
                           {mode}
                         </Text>
                       </TouchableOpacity>
@@ -493,7 +614,6 @@ export const AutogrowMobileApp: React.FC = () => {
                 </View>
               </View>
 
-              {/* Target EC & Crop Stage Controls */}
               <View style={styles.whiteCard}>
                 <View style={styles.rowBetweenCenter}>
                   <Text style={styles.cardSubTitle}>Target EC Setpoint:</Text>
@@ -531,12 +651,7 @@ export const AutogrowMobileApp: React.FC = () => {
                           setTargetEC(clampTargetEc(st.target));
                         }}
                       >
-                        <Text
-                          style={[
-                            styles.presetText,
-                            active && styles.presetTextActive,
-                          ]}
-                        >
+                        <Text style={[styles.presetText, active && styles.presetTextActive]}>
                           {st.label}
                         </Text>
                       </TouchableOpacity>
@@ -545,7 +660,6 @@ export const AutogrowMobileApp: React.FC = () => {
                 </View>
               </View>
 
-              {/* 4-Channel Pump Overrides (Two-Step Bounded Safety Modal) */}
               <View style={styles.pumpGrid}>
                 {(
                   [
@@ -558,10 +672,7 @@ export const AutogrowMobileApp: React.FC = () => {
                   const st = actuators[ch.id];
                   const isActive = st?.status === 'ACTIVE' && st.remaining_seconds > 0;
                   return (
-                    <View
-                      key={ch.id}
-                      style={[styles.pumpCard, isActive && styles.pumpCardActive]}
-                    >
+                    <View key={ch.id} style={[styles.pumpCard, isActive && styles.pumpCardActive]}>
                       <Text style={styles.pumpIdLabel}>{ch.id.toUpperCase()}</Text>
                       <Text style={styles.pumpName}>{ch.name}</Text>
                       <View style={styles.rowBetweenCenter}>
@@ -603,17 +714,15 @@ export const AutogrowMobileApp: React.FC = () => {
                   Sensor Readings ({selectedController.sensors.length})
                 </Text>
                 <Text style={styles.mutedSmall}>
-                  Live telemetry read via {selectedController.intelliLinkId} (no manual sensor wiring setup needed)
+                  Live telemetry read via {selectedController.intelliLinkId}
                 </Text>
               </View>
 
-              {/* Curved EC Sweep Gauge */}
               <View style={styles.whiteCardCenter}>
                 <Text style={styles.cardUpperLabel}>ELECTRICAL CONDUCTIVITY (EC)</Text>
                 <EcGaugeSvg ec={metrics.ec} target={targetEC} lowLimit={1.4} highLimit={2.4} />
               </View>
 
-              {/* pH, Water Temp, Air Temp, VPD, CO2 */}
               <View style={styles.grid2}>
                 <View style={styles.metricTile}>
                   <View style={styles.metricIconRow}>
@@ -650,7 +759,6 @@ export const AutogrowMobileApp: React.FC = () => {
                 </View>
               </View>
 
-              {/* Substrate Root-Zone VWC% & Pore Water EC */}
               <View style={styles.whiteCardCenter}>
                 <Text style={styles.cardUpperLabel}>VOLUMETRIC WATER CONTENT (VWC)</Text>
                 <Text style={styles.hugeMonoValue}>{metrics.vwc.toFixed(1)}%</Text>
@@ -667,7 +775,6 @@ export const AutogrowMobileApp: React.FC = () => {
                 </View>
               </View>
 
-              {/* Live Hardware Channels Reported by Controller */}
               {selectedController.sensors.map((sensor) => {
                 const isAlert = sensor.status === 'ALERT';
                 return (
@@ -712,78 +819,36 @@ export const AutogrowMobileApp: React.FC = () => {
             </View>
           )}
 
-          {/* ================= TAB 4: ALARMS ================= */}
+          {/* ================= TAB 4: ALARMS & THRESHOLD SETUP ================= */}
           {activeScreen === 'alarms' && (
-            <View style={styles.screenGap}>
-              <View style={styles.rowBetweenCenter}>
-                <View>
-                  <Text style={styles.sectionHeading}>Active Alarms</Text>
-                  <Text style={styles.mutedSmall}>Edge Safety & Threshold Lockouts</Text>
-                </View>
-                <View
-                  style={[
-                    styles.pillBadge,
-                    { backgroundColor: activeAlarms.length > 0 ? '#FEE2E2' : '#DCFCE7' },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.pillBadgeText,
-                      { color: activeAlarms.length > 0 ? '#DC2626' : '#15803D' },
-                    ]}
-                  >
-                    {activeAlarms.length > 0 ? `${activeAlarms.length} ACTIVE` : 'ALL CLEAR'}
-                  </Text>
-                </View>
-              </View>
-
-              {activeAlarms.length === 0 ? (
-                <View style={[styles.whiteCardCenter, { paddingVertical: 28 }]}>
-                  <CircleCheck size={36} color="#15803D" />
-                  <Text style={{ fontSize: 15, fontWeight: '800', color: '#111827', marginTop: 10 }}>
-                    No Active Edge Alarms
-                  </Text>
-                  <Text style={{ fontSize: 12, color: '#6B7280', textAlign: 'center', marginTop: 4 }}>
-                    All IntelliLink gateways and controllers are operating within safe bounds.
-                  </Text>
-                </View>
-              ) : (
-                activeAlarms.map((alarm) => (
-                  <View key={alarm.alarm_id} style={[styles.whiteCard, { borderColor: '#FCA5A5' }]}>
-                    <Text style={{ fontSize: 11, fontWeight: '800', color: '#DC2626' }}>
-                      {alarm.severity}
-                    </Text>
-                    <Text style={{ fontSize: 14, fontWeight: '800', color: '#111827', marginVertical: 4 }}>
-                      {alarm.code}
-                    </Text>
-                    <Text style={{ fontSize: 12, color: '#4B5563', marginBottom: 10 }}>
-                      {alarm.message}
-                    </Text>
-                    <TouchableOpacity
-                      style={styles.smallPulseBtn}
-                      onPress={() => acknowledgeAlarm(alarm.alarm_id)}
-                    >
-                      <Text style={styles.smallPulseBtnText}>Acknowledge Alarm</Text>
-                    </TouchableOpacity>
-                  </View>
-                ))
-              )}
-            </View>
+            <AlarmsView
+              farms={farms}
+              activeAlarms={activeAlarms}
+              thresholdBreaches={thresholdBreaches}
+              onAcknowledgeAlarm={acknowledgeAlarm}
+              onInspectController={(farmId, facilityId, controllerId) => {
+                selectControllerByLocation(farmId, facilityId, controllerId);
+                setActiveScreen('controller_detail');
+              }}
+              onUpdateControllerSettings={updateControllerSettings}
+            />
           )}
 
-          {/* ================= TAB 5: PROFILE (ACCOUNT, EDGE TLS VAULT & OTA) ================= */}
+          {/* ================= TAB 5: REAL GROWER PROFILE ================= */}
           {activeScreen === 'profile' && (
             <ProfileView
+              operatorProfile={operatorProfile}
               endpointUrl={endpointUrl}
               hasToken={hasToken}
               connectionMode={connectionMode}
+              onUpdateProfile={updateOperatorProfile}
               onConfigureConnection={configureConnection}
               onResetCredentials={resetToDemoMode}
             />
           )}
         </ScrollView>
 
-        {/* Bottom 5-Tab Navigation Bar (Left to Right: Device | Yield | Farms [Default] | Alarms | Profile) */}
+        {/* Bottom 5-Tab Navigation Bar: Device | Yield | Farms | Alarms | Profile */}
         <View style={styles.bottomTabBar}>
           {(
             [
@@ -804,7 +869,7 @@ export const AutogrowMobileApp: React.FC = () => {
               },
               {
                 id: 'alarms',
-                label: `Alarms (${activeAlarms.length})`,
+                label: `Alarms (${totalAlarmsBadge})`,
                 Icon: Bell,
                 match: ['alarms'],
               },
