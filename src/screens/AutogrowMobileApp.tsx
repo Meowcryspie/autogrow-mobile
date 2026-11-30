@@ -1,6 +1,8 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  BackHandler,
   Modal,
+  PanResponder,
   Platform,
   ScrollView,
   Text,
@@ -96,12 +98,78 @@ export const AutogrowMobileApp: React.FC = () => {
     acknowledgeAlarm,
   } = useMobileTelemetry();
 
+  const ROOT_TABS: readonly ScreenTab[] = ['device', 'yield', 'farms', 'alarms', 'profile'];
+  const SCREEN_LABELS: Record<ScreenTab, string> = {
+    device: 'Device',
+    yield: 'Yield',
+    farms: 'Farms',
+    alarms: 'Alarms',
+    profile: 'Profile',
+    facilities: 'Facilities',
+    controllers: 'Controllers',
+    controller_detail: 'Controller',
+    add_farm: 'New Farm',
+    link_controller: 'Link Controller',
+  };
+  const HIERARCHY_PARENT: Partial<Record<ScreenTab, ScreenTab>> = {
+    add_farm: 'farms',
+    facilities: 'farms',
+    controllers: 'facilities',
+    link_controller: 'controllers',
+    controller_detail: 'controllers',
+  };
+
   const [activeScreen, setActiveScreen] = useState<ScreenTab>('farms');
+  const [navHistory, setNavHistory] = useState<ScreenTab[]>([]);
   const [dosingMode, setDosingMode] = useState<DosingMode>('Auto');
   const [selectedStage, setSelectedStage] = useState<string>('Bloom');
   const [targetEC, setTargetEC] = useState<number>(setpoint.target_ec || 1.8);
   const [lastDoseMsg, setLastDoseMsg] = useState<string>('12 mins ago');
   const [showControllerConfig, setShowControllerConfig] = useState<boolean>(false);
+
+  const isDeepScreen = !ROOT_TABS.includes(activeScreen);
+  const previousScreen: ScreenTab =
+    navHistory.length > 0
+      ? navHistory[navHistory.length - 1]
+      : HIERARCHY_PARENT[activeScreen] ?? 'farms';
+
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const containerWidthRef = useRef<number>(390);
+  const isDeepRef = useRef<boolean>(isDeepScreen);
+  isDeepRef.current = isDeepScreen;
+
+  const navigateTo = useCallback((nextScreen: ScreenTab) => {
+    setNavHistory((prev) => [...prev, activeScreen]);
+    setActiveScreen(nextScreen);
+  }, [activeScreen]);
+
+  const replaceCurrentScreen = useCallback((nextScreen: ScreenTab) => {
+    setNavHistory((prev) => (prev.length > 0 ? prev : ['farms']));
+    setActiveScreen(nextScreen);
+  }, []);
+
+  const switchRootTab = useCallback((tab: ScreenTab) => {
+    setNavHistory([]);
+    setActiveScreen(tab);
+  }, []);
+
+  const goBack = useCallback(() => {
+    if (!isDeepScreen) return;
+    if (navHistory.length > 0) {
+      const prev = navHistory[navHistory.length - 1];
+      setNavHistory((stack) => stack.slice(0, -1));
+      setActiveScreen(prev);
+      return;
+    }
+    setActiveScreen(HIERARCHY_PARENT[activeScreen] ?? 'farms');
+  }, [activeScreen, isDeepScreen, navHistory]);
+
+  const goBackRef = useRef(goBack);
+  goBackRef.current = goBack;
+
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [activeScreen]);
 
   useEffect(() => {
     setTargetEC(clampTargetEc(setpoint.target_ec || 1.8));
@@ -113,7 +181,46 @@ export const AutogrowMobileApp: React.FC = () => {
     label: string;
     durationSec: number;
   } | null>(null);
+  const pendingPulseRef = useRef(pendingPulse);
+  pendingPulseRef.current = pendingPulse;
   const [pulseFeedback, setPulseFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (typeof BackHandler?.addEventListener !== 'function') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (pendingPulseRef.current) {
+        setPendingPulse(null);
+        return true;
+      }
+      if (isDeepRef.current) {
+        goBackRef.current();
+        return true;
+      }
+      return false;
+    });
+    return () => sub?.remove?.();
+  }, []);
+
+  const swipeResponder = useRef(
+    PanResponder.create({
+      onMoveShouldSetPanResponder: (_, g) =>
+        isDeepRef.current &&
+        !pendingPulseRef.current &&
+        Math.abs(g.dx) > 26 &&
+        Math.abs(g.dx) > Math.abs(g.dy) * 2.2,
+      onPanResponderRelease: (_, g) => {
+        if (!isDeepRef.current || pendingPulseRef.current) return;
+        const swipedRight = g.dx > 64 && Math.abs(g.dy) < 42;
+        const pulledInFromRightEdge =
+          g.x0 >= containerWidthRef.current - 56 &&
+          g.dx < -54 &&
+          Math.abs(g.dy) < 42;
+        if (swipedRight || pulledInFromRightEdge) {
+          goBackRef.current();
+        }
+      },
+    })
+  ).current;
 
   const stagePresets = [
     { label: 'Seedling', target: 0.8 },
@@ -206,8 +313,20 @@ export const AutogrowMobileApp: React.FC = () => {
 
   return (
     <SafeAreaView style={[styles.safeRoot, isWideWeb && styles.wideRoot]}>
-      <View style={[styles.phoneContainer, isWideWeb && styles.phoneDesktopFrame]}>
-        <ScrollView style={styles.scrollBody} contentContainerStyle={styles.scrollContent}>
+      <View
+        style={[styles.phoneContainer, isWideWeb && styles.phoneDesktopFrame]}
+        onLayout={(e) => {
+          containerWidthRef.current = e.nativeEvent.layout.width;
+        }}
+        {...swipeResponder.panHandlers}
+      >
+        <ScrollView
+          ref={scrollRef}
+          style={styles.scrollBody}
+          contentContainerStyle={
+            isDeepScreen ? styles.scrollContentDeep : styles.scrollContent
+          }
+        >
           {/* ================= TAB 1: DEVICE (INTELLILINK GATEWAY CRUD) ================= */}
           {activeScreen === 'device' && (
             <DeviceHubView
@@ -215,7 +334,7 @@ export const AutogrowMobileApp: React.FC = () => {
               gateways={gateways}
               onInspectController={(farmId, facilityId, controllerId) => {
                 selectControllerByLocation(farmId, facilityId, controllerId);
-                setActiveScreen('controller_detail');
+                navigateTo('controller_detail');
               }}
               onAddGateway={addGateway}
               onRenameGateway={renameGateway}
@@ -245,9 +364,9 @@ export const AutogrowMobileApp: React.FC = () => {
               statusBadgeBg={statusBadgeBg}
               onOpenFarm={(farmId) => {
                 selectFarm(farmId);
-                setActiveScreen('facilities');
+                navigateTo('facilities');
               }}
-              onOpenAddFarm={() => setActiveScreen('add_farm')}
+              onOpenAddFarm={() => navigateTo('add_farm')}
               onRenameFarm={renameFarm}
               onDeleteFarm={deleteFarm}
             />
@@ -256,10 +375,9 @@ export const AutogrowMobileApp: React.FC = () => {
           {/* ================= ADD FARM / PLACE ================= */}
           {activeScreen === 'add_farm' && (
             <AddFarmView
-              onBack={() => setActiveScreen('farms')}
               onCreateFarm={(input) => {
                 const res = addFarm(input);
-                if (res.ok) setActiveScreen('facilities');
+                if (res.ok) replaceCurrentScreen('facilities');
                 return res;
               }}
             />
@@ -269,14 +387,13 @@ export const AutogrowMobileApp: React.FC = () => {
           {activeScreen === 'facilities' && (
             <FacilitiesListView
               farm={selectedFarm}
-              onBackToFarms={() => setActiveScreen('farms')}
               onOpenFacility={(facilityId) => {
                 selectFacility(facilityId);
-                setActiveScreen('controllers');
+                navigateTo('controllers');
               }}
               onAddFacility={(farmId, input) => {
                 const res = addFacility(farmId, input);
-                if (res.ok) setActiveScreen('controllers');
+                if (res.ok) navigateTo('controllers');
                 return res;
               }}
               onRenameFacility={renameFacility}
@@ -290,13 +407,11 @@ export const AutogrowMobileApp: React.FC = () => {
               farm={selectedFarm}
               facility={selectedFacility}
               selectedControllerId={selectedController.id}
-              onBackToFacilities={() => setActiveScreen('facilities')}
-              onJumpToFarms={() => setActiveScreen('farms')}
               onSelectController={(controllerId) => {
                 selectController(controllerId);
-                setActiveScreen('controller_detail');
+                navigateTo('controller_detail');
               }}
-              onOpenLinkController={() => setActiveScreen('link_controller')}
+              onOpenLinkController={() => navigateTo('link_controller')}
               onRenameController={renameController}
               onDeleteController={deleteController}
             />
@@ -307,10 +422,9 @@ export const AutogrowMobileApp: React.FC = () => {
               farm={selectedFarm}
               facility={selectedFacility}
               gateways={gateways}
-              onBack={() => setActiveScreen('controllers')}
               onLink={(input) => {
                 const res = linkControllerToFacility(input);
-                if (res.ok) setActiveScreen('controller_detail');
+                if (res.ok) replaceCurrentScreen('controller_detail');
                 return res;
               }}
             />
@@ -319,29 +433,6 @@ export const AutogrowMobileApp: React.FC = () => {
           {/* ================= CONTROLLER DETAIL (CONTROLS ABOVE -> SENSORS BELOW) ================= */}
           {activeScreen === 'controller_detail' && (
             <View style={styles.screenGap}>
-              <View style={styles.rowBetweenCenter}>
-                <TouchableOpacity
-                  onPress={() => setActiveScreen('controllers')}
-                  style={styles.backLinkRow}
-                >
-                  <ArrowLeft size={14} color="#15803D" />
-                  <Text style={styles.backLinkText}>Controllers</Text>
-                </TouchableOpacity>
-                <View style={styles.rowGap8}>
-                  <TouchableOpacity
-                    onPress={() => setActiveScreen('facilities')}
-                    style={styles.crumbChip}
-                  >
-                    <Text style={styles.crumbChipText}>Facilities</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={() => setActiveScreen('farms')}
-                    style={styles.crumbChip}
-                  >
-                    <Text style={styles.crumbChipText}>All Farms</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
 
               <View style={styles.scopeBanner}>
                 <Text style={styles.scopePathText}>
@@ -828,7 +919,7 @@ export const AutogrowMobileApp: React.FC = () => {
               onAcknowledgeAlarm={acknowledgeAlarm}
               onInspectController={(farmId, facilityId, controllerId) => {
                 selectControllerByLocation(farmId, facilityId, controllerId);
-                setActiveScreen('controller_detail');
+                navigateTo('controller_detail');
               }}
               onUpdateControllerSettings={updateControllerSettings}
             />
@@ -847,6 +938,21 @@ export const AutogrowMobileApp: React.FC = () => {
             />
           )}
         </ScrollView>
+
+        {/* One-Handed Floating Back Button (only shown when deep inside a Place/Facility/Controller) */}
+        {isDeepScreen && (
+          <TouchableOpacity
+            testID="floating-back-btn"
+            accessibilityLabel={`Back to ${SCREEN_LABELS[previousScreen]}`}
+            onPress={goBack}
+            activeOpacity={0.85}
+            style={styles.floatingBackPill}
+          >
+            <ArrowLeft size={16} color="#34D399" />
+            <Text style={styles.floatingBackText}>Back</Text>
+            <Text style={styles.floatingBackDest}>· {SCREEN_LABELS[previousScreen]}</Text>
+          </TouchableOpacity>
+        )}
 
         {/* Bottom 5-Tab Navigation Bar: Device | Yield | Farms | Alarms | Profile */}
         <View style={styles.bottomTabBar}>
@@ -881,7 +987,7 @@ export const AutogrowMobileApp: React.FC = () => {
               <TouchableOpacity
                 key={id}
                 style={styles.tabBtn}
-                onPress={() => setActiveScreen(id)}
+                onPress={() => switchRootTab(id)}
               >
                 <Icon size={18} color={active ? '#15803D' : '#6B7280'} />
                 <Text style={[styles.tabLabel, active && styles.tabLabelActive]}>

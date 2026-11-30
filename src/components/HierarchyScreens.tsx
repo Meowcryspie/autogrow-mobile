@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import { Text, TextInput, TouchableOpacity, View } from 'react-native';
 import {
-  ArrowLeft,
   ChevronRight,
   Cpu,
   Pencil,
@@ -295,7 +294,6 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
 
 interface FacilitiesListViewProps {
   farm: FarmEstate;
-  onBackToFarms: () => void;
   onOpenFacility: (facilityId: string) => void;
   onAddFacility: (
     farmId: string,
@@ -314,7 +312,6 @@ interface FacilitiesListViewProps {
 
 export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
   farm,
-  onBackToFarms,
   onOpenFacility,
   onAddFacility,
   onRenameFacility,
@@ -390,20 +387,15 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
 
   return (
     <View style={styles.screenGap}>
-      <View style={styles.rowBetweenCenter}>
-        <TouchableOpacity onPress={onBackToFarms} style={styles.backLinkRow}>
-          <ArrowLeft size={14} color="#15803D" />
-          <Text style={styles.backLinkText}>All Farms</Text>
-        </TouchableOpacity>
-        <View style={[styles.pillBadge, { backgroundColor: '#DCFCE7' }]}>
-          <Text style={[styles.pillBadgeText, { color: '#15803D' }]}>
-            FACILITIES
-          </Text>
-        </View>
-      </View>
-
       <View>
-        <Text style={styles.sectionHeading}>{farm.name}</Text>
+        <View style={styles.rowBetweenStart}>
+          <Text style={[styles.sectionHeading, { flex: 1 }]}>{farm.name}</Text>
+          <View style={[styles.pillBadge, { backgroundColor: '#DCFCE7' }]}>
+            <Text style={[styles.pillBadgeText, { color: '#15803D' }]}>
+              FACILITIES
+            </Text>
+          </View>
+        </View>
         <Text style={styles.mutedSmall}>
           {farm.location} · {farm.facilities.length}{' '}
           {farm.facilities.length === 1 ? 'Facility' : 'Facilities'} · {totalControllers}{' '}
@@ -592,8 +584,6 @@ interface ControllersListViewProps {
   farm: FarmEstate;
   facility: FacilityNode;
   selectedControllerId: string;
-  onBackToFacilities: () => void;
-  onJumpToFarms: () => void;
   onSelectController: (controllerId: string) => void;
   onOpenLinkController: () => void;
   onRenameController: (
@@ -613,8 +603,6 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
   farm,
   facility,
   selectedControllerId,
-  onBackToFacilities,
-  onJumpToFarms,
   onSelectController,
   onOpenLinkController,
   onRenameController,
@@ -656,18 +644,15 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
 
   return (
     <View style={styles.screenGap}>
-      <View style={styles.rowBetweenCenter}>
-        <TouchableOpacity onPress={onBackToFacilities} style={styles.backLinkRow}>
-          <ArrowLeft size={14} color="#15803D" />
-          <Text style={styles.backLinkText}>Back to Facilities</Text>
-        </TouchableOpacity>
-        <TouchableOpacity onPress={onJumpToFarms} style={styles.crumbChip}>
-          <Text style={styles.crumbChipText}>All Farms</Text>
-        </TouchableOpacity>
-      </View>
-
       <View>
-        <Text style={styles.sectionHeading}>Controllers</Text>
+        <View style={styles.rowBetweenCenter}>
+          <Text style={styles.sectionHeading}>Controllers</Text>
+          <View style={[styles.pillBadge, { backgroundColor: '#DCFCE7' }]}>
+            <Text style={[styles.pillBadgeText, { color: '#15803D' }]}>
+              CONTROLLERS
+            </Text>
+          </View>
+        </View>
         <Text style={styles.mutedSmall}>
           {farm.name} › {facility.name}
         </Text>
@@ -801,14 +786,12 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
 };
 
 interface AddFarmViewProps {
-  onBack: () => void;
   onCreateFarm: (
     input: AddFarmInput
   ) => { ok: true; farmId: string } | { ok: false; error: string };
 }
 
 export const AddFarmView: React.FC<AddFarmViewProps> = ({
-  onBack,
   onCreateFarm,
 }) => {
   const [name, setName] = useState('');
@@ -834,20 +817,15 @@ export const AddFarmView: React.FC<AddFarmViewProps> = ({
 
   return (
     <View style={styles.screenGap}>
-      <View style={styles.rowBetweenCenter}>
-        <TouchableOpacity onPress={onBack} style={styles.backLinkRow}>
-          <ArrowLeft size={14} color="#15803D" />
-          <Text style={styles.backLinkText}>Back to Farms</Text>
-        </TouchableOpacity>
-        <View style={[styles.pillBadge, { backgroundColor: '#DCFCE7' }]}>
-          <Text style={[styles.pillBadgeText, { color: '#15803D' }]}>
-            NEW FARM / PLACE
-          </Text>
-        </View>
-      </View>
-
       <View>
-        <Text style={styles.sectionHeading}>Add Farm or Place</Text>
+        <View style={styles.rowBetweenCenter}>
+          <Text style={styles.sectionHeading}>Add Farm or Place</Text>
+          <View style={[styles.pillBadge, { backgroundColor: '#DCFCE7' }]}>
+            <Text style={[styles.pillBadgeText, { color: '#15803D' }]}>
+              NEW FARM / PLACE
+            </Text>
+          </View>
+        </View>
         <Text style={styles.mutedSmall}>
           Register a new farm estate or growing location first, then manage its
           facilities and scan controllers inside.
@@ -929,7 +907,6 @@ interface LinkControllerViewProps {
   farm: FarmEstate;
   facility: FacilityNode;
   gateways: IntelliLinkGateway[];
-  onBack: () => void;
   onLink: (
     input: LinkControllerInput
   ) => { ok: true; controllerId: string } | { ok: false; error: string };
@@ -939,7 +916,6 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
   farm,
   facility,
   gateways,
-  onBack,
   onLink,
 }) => {
   const defaultGw = gateways.find((g) => g.farmId === farm.id) || gateways[0];
@@ -982,20 +958,15 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
 
   return (
     <View style={styles.screenGap}>
-      <View style={styles.rowBetweenCenter}>
-        <TouchableOpacity onPress={onBack} style={styles.backLinkRow}>
-          <ArrowLeft size={14} color="#15803D" />
-          <Text style={styles.backLinkText}>Back to Controllers</Text>
-        </TouchableOpacity>
-        <View style={[styles.pillBadge, { backgroundColor: '#DCFCE7' }]}>
-          <Text style={[styles.pillBadgeText, { color: '#15803D' }]}>
-            QR SCAN & LINK
-          </Text>
-        </View>
-      </View>
-
       <View>
-        <Text style={styles.sectionHeading}>Scan QR or Link Controller</Text>
+        <View style={styles.rowBetweenCenter}>
+          <Text style={styles.sectionHeading}>Scan QR or Link Controller</Text>
+          <View style={[styles.pillBadge, { backgroundColor: '#DCFCE7' }]}>
+            <Text style={[styles.pillBadgeText, { color: '#15803D' }]}>
+              QR SCAN & LINK
+            </Text>
+          </View>
+        </View>
         <Text style={styles.mutedSmall}>
           Target Facility: {farm.name} › {facility.name}
         </Text>
