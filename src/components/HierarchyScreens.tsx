@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   Cpu,
+  HelpCircle,
   Pencil,
   Plus,
   QrCode,
@@ -62,6 +63,7 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
   onRenameFarm,
   onDeleteFarm,
 }) => {
+  const [showSiteGuide, setShowSiteGuide] = useState(false);
   const [editingFarmId, setEditingFarmId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState('');
   const [draftLocation, setDraftLocation] = useState('');
@@ -119,12 +121,45 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
           </View>
         </View>
 
-        <View style={[styles.pillBadge, { backgroundColor: statusBadgeBg }]}>
-          <Text style={[styles.pillBadgeText, { color: statusBadgeColor }]}>
-            {statusBadgeText}
-          </Text>
+        <View style={styles.rowGap8}>
+          <TouchableOpacity
+            onPress={() => setShowSiteGuide((v) => !v)}
+            style={styles.crumbChip}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+              <HelpCircle size={12} color="#15803D" />
+              <Text style={[styles.crumbChipText, { color: '#15803D' }]}>
+                {showSiteGuide ? 'Hide Guide' : 'Guide'}
+              </Text>
+            </View>
+          </TouchableOpacity>
+          <View style={[styles.pillBadge, { backgroundColor: statusBadgeBg }]}>
+            <Text style={[styles.pillBadgeText, { color: statusBadgeColor }]}>
+              {statusBadgeText}
+            </Text>
+          </View>
         </View>
       </View>
+
+      {showSiteGuide && (
+        <View style={[styles.whiteCard, { borderColor: '#BBF7D0', backgroundColor: '#F0FDF4', gap: 5 }]}>
+          <Text style={{ fontSize: 13, fontWeight: '800', color: '#14532D' }}>
+            On-Site Quick Guide (Zero Farming Knowledge Needed)
+          </Text>
+          <Text style={{ fontSize: 11.5, color: '#166534' }}>
+            1. Tap your Farm → Facility (Room) you are walking into.
+          </Text>
+          <Text style={{ fontSize: 11.5, color: '#166534' }}>
+            2. Green = healthy. Amber ALERT = check that room or controller.
+          </Text>
+          <Text style={{ fontSize: 11.5, color: '#166534' }}>
+            3. Inside a Controller: EC = Plant Food, pH = Water Acid Balance, VPD = Leaf Drink Rate.
+          </Text>
+          <Text style={{ fontSize: 11.5, color: '#166534' }}>
+            4. Tap Controller Card for Raspberry Pi logs & tasks; tap Controls & Probes to adjust pumps.
+          </Text>
+        </View>
+      )}
 
       <View style={styles.kpiRow3}>
         <View style={styles.kpiCard}>

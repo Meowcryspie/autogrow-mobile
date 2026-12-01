@@ -49,6 +49,7 @@ import type {
   DosingMode,
   ScreenTab,
 } from '../types/telemetry';
+import { getPlainMetricVerdict } from '../utils/plainEnglish';
 import { clampTargetEc } from '../utils/security';
 import { mobileStyles as styles } from '../styles/mobileStyles';
 
@@ -556,19 +557,23 @@ export const AutogrowMobileApp: React.FC = () => {
                   >
                     <Sliders size={11} color="#34D399" />
                     <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#FFFFFF' }}>
-                      {showControllerConfig ? 'Hide Config' : 'Config & Alarm Limits'}
+                      {showControllerConfig ? 'Hide Config' : 'Config & Schedules'}
                     </Text>
                   </TouchableOpacity>
                 </View>
               </View>
 
-              {/* Editable Controller Config & High/Low Alarm Cutoffs */}
+              {/* Editable Controller Config, Day/Night Schedule, Irrigation Zones, & Hardware Tools */}
               {showControllerConfig && (
                 <View style={styles.whiteCard}>
-                  <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#111827', marginBottom: 6 }}>
-                    Dosing Profile, Alarm Limits & Pinout
+                  <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#111827', marginBottom: 4 }}>
+                    Dosing, Light Cycle & Irrigation Setup
                   </Text>
-                  <Text style={[styles.inputLabel, { marginTop: 4 }]}>Dosing Method</Text>
+                  <Text style={[styles.mutedSmall, { marginBottom: 8 }]}>
+                    Controls when food pumps and watering valves run automatically.
+                  </Text>
+
+                  <Text style={styles.inputLabel}>Dosing Method</Text>
                   <View style={[styles.presetRow, { marginBottom: 10 }]}>
                     {(['Sequential', 'Proportional'] as const).map((pattern) => {
                       const active = ctrlSettings.dosingPattern === pattern;
@@ -587,6 +592,33 @@ export const AutogrowMobileApp: React.FC = () => {
                   </View>
 
                   <View style={{ gap: 8 }}>
+                    <View style={styles.rowBetweenCenter}>
+                      <Text style={styles.inputLabel}>Mix Wait Between Doses</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <TouchableOpacity
+                          style={styles.stepCircleBtn}
+                          onPress={() =>
+                            patchCtrlSettings({
+                              doseIntervalSec: Math.max(30, ctrlSettings.doseIntervalSec - 30),
+                            })
+                          }
+                        >
+                          <Text style={styles.stepCircleText}>-</Text>
+                        </TouchableOpacity>
+                        <Text style={styles.monoSmall}>{ctrlSettings.doseIntervalSec}s</Text>
+                        <TouchableOpacity
+                          style={styles.stepCircleBtn}
+                          onPress={() =>
+                            patchCtrlSettings({
+                              doseIntervalSec: Math.min(600, ctrlSettings.doseIntervalSec + 30),
+                            })
+                          }
+                        >
+                          <Text style={styles.stepCircleText}>+</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+
                     <View style={styles.rowBetweenCenter}>
                       <Text style={styles.inputLabel}>EC Low / High Alarm (mS)</Text>
                       <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
@@ -694,16 +726,204 @@ export const AutogrowMobileApp: React.FC = () => {
                     </View>
                   </View>
 
+                  {/* Day / Night Food & Light Schedule */}
+                  <View style={{ marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#E5E7EB', gap: 8 }}>
+                    <Text style={{ fontSize: 12, fontWeight: '800', color: '#111827' }}>
+                      Day / Night Food & Grow-Light Cycle
+                    </Text>
+                    <View style={styles.rowBetweenCenter}>
+                      <Text style={styles.mutedSmall}>
+                        Light Hours: {ctrlSettings.dayStart} – {ctrlSettings.dayStop}
+                      </Text>
+                      <TouchableOpacity
+                        style={styles.crumbChip}
+                        onPress={() =>
+                          patchCtrlSettings({
+                            dayStart: ctrlSettings.dayStart === '06:00' ? '07:00' : '06:00',
+                            dayStop: ctrlSettings.dayStop === '20:00' ? '19:00' : '20:00',
+                          })
+                        }
+                      >
+                        <Text style={styles.crumbChipText}>Shift Cycle</Text>
+                      </TouchableOpacity>
+                    </View>
+                    <View style={styles.rowBetweenCenter}>
+                      <Text style={styles.inputLabel}>Night Food Target (EC)</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <TouchableOpacity
+                          style={styles.stepCircleBtn}
+                          onPress={() =>
+                            patchCtrlSettings({
+                              nightEcTarget: Number(Math.max(0.5, ctrlSettings.nightEcTarget - 0.1).toFixed(1)),
+                            })
+                          }
+                        >
+                          <Text style={styles.stepCircleText}>-</Text>
+                        </TouchableOpacity>
+                        <Text style={styles.monoSmall}>{ctrlSettings.nightEcTarget.toFixed(1)} mS</Text>
+                        <TouchableOpacity
+                          style={styles.stepCircleBtn}
+                          onPress={() =>
+                            patchCtrlSettings({
+                              nightEcTarget: Number(Math.min(3.5, ctrlSettings.nightEcTarget + 0.1).toFixed(1)),
+                            })
+                          }
+                        >
+                          <Text style={styles.stepCircleText}>+</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                    <TouchableOpacity
+                      style={[
+                        styles.presetBtn,
+                        ctrlSettings.freshWaterDilution && styles.presetBtnActive,
+                      ]}
+                      onPress={() =>
+                        patchCtrlSettings({ freshWaterDilution: !ctrlSettings.freshWaterDilution })
+                      }
+                    >
+                      <Text
+                        style={[
+                          styles.presetText,
+                          ctrlSettings.freshWaterDilution && styles.presetTextActive,
+                        ]}
+                      >
+                        Auto-Dilute Fresh Water if Food Too Strong:{' '}
+                        {ctrlSettings.freshWaterDilution ? 'ON' : 'OFF'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  {/* Multi-Station Irrigation Schedule */}
+                  <View style={{ marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: '#E5E7EB', gap: 8 }}>
+                    <Text style={{ fontSize: 12, fontWeight: '800', color: '#111827' }}>
+                      Watering Schedule (Irrigation Valves)
+                    </Text>
+                    <View style={styles.presetRow}>
+                      {(['Single', 'Sequential', 'Independent'] as const).map((m) => (
+                        <TouchableOpacity
+                          key={m}
+                          style={[
+                            styles.presetBtn,
+                            ctrlSettings.irrigationMode === m && styles.presetBtnActive,
+                          ]}
+                          onPress={() => patchCtrlSettings({ irrigationMode: m })}
+                        >
+                          <Text
+                            style={[
+                              styles.presetText,
+                              ctrlSettings.irrigationMode === m && styles.presetTextActive,
+                            ]}
+                          >
+                            {m}
+                          </Text>
+                        </TouchableOpacity>
+                      ))}
+                    </View>
+                    <View style={styles.rowBetweenCenter}>
+                      <Text style={styles.inputLabel}>Stations ({ctrlSettings.irrigationStations}) · Run Time</Text>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <TouchableOpacity
+                          style={styles.stepCircleBtn}
+                          onPress={() =>
+                            patchCtrlSettings({
+                              irrigationStations: Math.max(1, ctrlSettings.irrigationStations - 1),
+                            })
+                          }
+                        >
+                          <Text style={styles.stepCircleText}>-</Text>
+                        </TouchableOpacity>
+                        <Text style={styles.monoSmall}>{ctrlSettings.irrigationStations}Z</Text>
+                        <TouchableOpacity
+                          style={styles.stepCircleBtn}
+                          onPress={() =>
+                            patchCtrlSettings({
+                              irrigationStations: Math.min(4, ctrlSettings.irrigationStations + 1),
+                            })
+                          }
+                        >
+                          <Text style={styles.stepCircleText}>+</Text>
+                        </TouchableOpacity>
+                        <Text style={styles.mutedSmall}>·</Text>
+                        <TouchableOpacity
+                          style={styles.stepCircleBtn}
+                          onPress={() =>
+                            patchCtrlSettings({
+                              irrigationDurationSec: Math.max(15, ctrlSettings.irrigationDurationSec - 15),
+                            })
+                          }
+                        >
+                          <Text style={styles.stepCircleText}>-</Text>
+                        </TouchableOpacity>
+                        <Text style={styles.monoSmall}>{ctrlSettings.irrigationDurationSec}s</Text>
+                        <TouchableOpacity
+                          style={styles.stepCircleBtn}
+                          onPress={() =>
+                            patchCtrlSettings({
+                              irrigationDurationSec: Math.min(600, ctrlSettings.irrigationDurationSec + 15),
+                            })
+                          }
+                        >
+                          <Text style={styles.stepCircleText}>+</Text>
+                        </TouchableOpacity>
+                      </View>
+                    </View>
+                    <TouchableOpacity
+                      style={[
+                        styles.presetBtn,
+                        ctrlSettings.daytimeIrrigationOnly && styles.presetBtnActive,
+                      ]}
+                      onPress={() =>
+                        patchCtrlSettings({ daytimeIrrigationOnly: !ctrlSettings.daytimeIrrigationOnly })
+                      }
+                    >
+                      <Text
+                        style={[
+                          styles.presetText,
+                          ctrlSettings.daytimeIrrigationOnly && styles.presetTextActive,
+                        ]}
+                      >
+                        Water During Daytime Only: {ctrlSettings.daytimeIrrigationOnly ? 'YES' : '24H'}
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  {/* Hardware Box Actions & Pinout */}
                   <View
                     style={{
                       marginTop: 10,
-                      paddingTop: 8,
+                      paddingTop: 10,
                       borderTopWidth: 1,
                       borderTopColor: '#E5E7EB',
-                      gap: 3,
+                      gap: 6,
                     }}
                   >
-                    <Text style={{ fontSize: 11, fontWeight: '800', color: '#111827' }}>
+                    <View style={styles.actionPairRow}>
+                      <TouchableOpacity
+                        style={[
+                          styles.crumbChip,
+                          { flex: 1, alignItems: 'center', paddingVertical: 6 },
+                          ctrlSettings.buzzerMuted && { backgroundColor: '#FEF3C7', borderColor: '#F59E0B' },
+                        ]}
+                        onPress={() => patchCtrlSettings({ buzzerMuted: !ctrlSettings.buzzerMuted })}
+                      >
+                        <Text style={styles.crumbChipText}>
+                          {ctrlSettings.buzzerMuted ? 'Box Buzzer: Muted' : 'Mute Box Buzzer'}
+                        </Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        style={[styles.crumbChip, { flex: 1, alignItems: 'center', paddingVertical: 6 }]}
+                        onPress={() => {
+                          setPulseFeedback('Probe Calibration Ready: Place pH probe in 7.0 then 4.0 buffer.');
+                          setTimeout(() => setPulseFeedback(null), 4000);
+                        }}
+                      >
+                        <Text style={[styles.crumbChipText, { color: '#15803D' }]}>
+                          Calibrate Probes
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                    <Text style={{ fontSize: 11, fontWeight: '800', color: '#111827', marginTop: 4 }}>
                       Terminal Wiring Diagram ({selectedController.serial}):
                     </Text>
                     <Text style={styles.monoSmall}>
@@ -717,9 +937,14 @@ export const AutogrowMobileApp: React.FC = () => {
               )}
 
               {/* ==================== ABOVE: CONTROLLER & DOSING CONTROLS ==================== */}
-              <View style={styles.rowBetweenCenter}>
-                <Text style={styles.sectionHeading}>Controller & Dosing Controls</Text>
-                <Text style={styles.monoSmall}>{selectedController.doseCountHour} DC/h</Text>
+              <View>
+                <View style={styles.rowBetweenCenter}>
+                  <Text style={styles.sectionHeading}>Controller & Dosing Controls</Text>
+                  <Text style={styles.monoSmall}>{selectedController.doseCountHour} DC/h</Text>
+                </View>
+                <Text style={styles.mutedSmall}>
+                  Auto = feeds itself safely · Off = locks all pumps
+                </Text>
               </View>
 
               {isControllerThresholdLocked && (
@@ -776,7 +1001,14 @@ export const AutogrowMobileApp: React.FC = () => {
 
               <View style={styles.whiteCard}>
                 <View style={styles.rowBetweenCenter}>
-                  <Text style={styles.cardSubTitle}>Target EC Setpoint:</Text>
+                  <View>
+                    <Text style={[styles.cardSubTitle, { marginBottom: 1 }]}>
+                      Plant Food Target (EC)
+                    </Text>
+                    <Text style={styles.mutedSmall}>
+                      Day {targetEC.toFixed(1)} · Night {ctrlSettings.nightEcTarget.toFixed(1)} mS
+                    </Text>
+                  </View>
                   <View style={styles.stepperRow}>
                     <TouchableOpacity
                       style={styles.stepCircleBtn}
@@ -879,18 +1111,39 @@ export const AutogrowMobileApp: React.FC = () => {
               </View>
 
               <View style={styles.whiteCardCenter}>
-                <Text style={styles.cardUpperLabel}>ELECTRICAL CONDUCTIVITY (EC)</Text>
+                <Text style={styles.cardUpperLabel}>PLANT FOOD STRENGTH (EC)</Text>
                 <EcGaugeSvg ec={metrics.ec} target={targetEC} lowLimit={1.4} highLimit={2.4} />
+                {(() => {
+                  const v = getPlainMetricVerdict('ec', metrics.ec, {
+                    low: ctrlSettings.ecLowLimit,
+                    high: ctrlSettings.ecHighLimit,
+                  });
+                  return (
+                    <Text style={[styles.metricOkText, v.isWarning && { color: '#D97706' }]}>
+                      {v.verdict}
+                    </Text>
+                  );
+                })()}
               </View>
 
               <View style={styles.grid2}>
                 <View style={styles.metricTile}>
                   <View style={styles.metricIconRow}>
                     <Droplet size={13} color="#0284C7" />
-                    <Text style={styles.metricTileLabel}>pH Level</Text>
+                    <Text style={styles.metricTileLabel}>Water Balance (pH)</Text>
                   </View>
                   <Text style={styles.metricTileVal}>{metrics.ph.toFixed(2)}</Text>
-                  <Text style={styles.metricOkText}>Optimal (5.8–6.2)</Text>
+                  {(() => {
+                    const v = getPlainMetricVerdict('ph', metrics.ph, {
+                      low: ctrlSettings.phLowLimit,
+                      high: ctrlSettings.phHighLimit,
+                    });
+                    return (
+                      <Text style={[styles.metricOkText, v.isWarning && { color: '#D97706' }]}>
+                        {v.verdict}
+                      </Text>
+                    );
+                  })()}
                 </View>
                 <View style={styles.metricTile}>
                   <View style={styles.metricIconRow}>
@@ -898,7 +1151,14 @@ export const AutogrowMobileApp: React.FC = () => {
                     <Text style={styles.metricTileLabel}>Water Temp</Text>
                   </View>
                   <Text style={styles.metricTileVal}>{metrics.temp_water.toFixed(1)}°C</Text>
-                  <Text style={styles.metricOkText}>Chiller Stable</Text>
+                  {(() => {
+                    const v = getPlainMetricVerdict('temp', metrics.temp_water);
+                    return (
+                      <Text style={[styles.metricOkText, v.isWarning && { color: '#D97706' }]}>
+                        {v.verdict}
+                      </Text>
+                    );
+                  })()}
                 </View>
               </View>
 
@@ -908,22 +1168,22 @@ export const AutogrowMobileApp: React.FC = () => {
                   <Text style={styles.climateVal}>{metrics.temp_air.toFixed(1)}°C</Text>
                 </View>
                 <View style={styles.kpiCard}>
-                  <Text style={styles.climateMicroLabel}>VPD</Text>
+                  <Text style={styles.climateMicroLabel}>LEAF DRINK (VPD)</Text>
                   <Text style={[styles.climateVal, { color: '#15803D' }]}>
                     {metrics.vpd.toFixed(2)} kPa
                   </Text>
                 </View>
                 <View style={styles.kpiCard}>
-                  <Text style={styles.climateMicroLabel}>CO2</Text>
+                  <Text style={styles.climateMicroLabel}>AIR CO2</Text>
                   <Text style={styles.climateVal}>{metrics.co2}</Text>
                 </View>
               </View>
 
               <View style={styles.whiteCardCenter}>
-                <Text style={styles.cardUpperLabel}>VOLUMETRIC WATER CONTENT (VWC)</Text>
+                <Text style={styles.cardUpperLabel}>ROOT WETNESS (VWC)</Text>
                 <Text style={styles.hugeMonoValue}>{metrics.vwc.toFixed(1)}%</Text>
                 <Text style={styles.metricOkText}>
-                  Pore EC: {metrics.rootzone_pore_ec.toFixed(2)} mS · Optimal Target: 60% – 68%
+                  {getPlainMetricVerdict('vwc', metrics.vwc).verdict} · Optimal: 60% – 68%
                 </Text>
                 <View style={styles.progressTrack}>
                   <View
@@ -937,15 +1197,20 @@ export const AutogrowMobileApp: React.FC = () => {
 
               {selectedController.sensors.map((sensor) => {
                 const isAlert = sensor.status === 'ALERT';
+                const numVal = parseFloat(getLiveSensorDisplayValue(sensor)) || 0;
+                const plainInfo = getPlainMetricVerdict(sensor.type, numVal);
                 return (
                   <View
                     key={sensor.id}
                     style={[styles.listCard, isAlert && { borderColor: '#FCD34D' }]}
                   >
                     <View style={styles.rowBetweenCenter}>
-                      <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#111827', flex: 1 }}>
-                        {sensor.name}
-                      </Text>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#111827' }}>
+                          {sensor.name}
+                        </Text>
+                        <Text style={styles.mutedSmall}>{plainInfo.meaning}</Text>
+                      </View>
                       <View style={styles.pinBadge}>
                         <Text style={styles.pinBadgeText}>{sensor.pin}</Text>
                       </View>

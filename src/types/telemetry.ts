@@ -59,6 +59,14 @@ export interface ControllerSettings {
   pushAlertsEnabled: boolean;
   dayStart: string;
   dayStop: string;
+  nightEcTarget: number;
+  freshWaterDilution: boolean;
+  irrigationMode: 'Single' | 'Sequential' | 'Independent';
+  irrigationStations: number;
+  irrigationDurationSec: number;
+  irrigationIntervalMin: number;
+  daytimeIrrigationOnly: boolean;
+  buzzerMuted: boolean;
 }
 
 export interface AttachedController {

@@ -54,6 +54,14 @@ export const DEFAULT_CONTROLLER_SETTINGS: ControllerSettings = {
   pushAlertsEnabled: true,
   dayStart: '06:00',
   dayStop: '20:00',
+  nightEcTarget: 1.6,
+  freshWaterDilution: false,
+  irrigationMode: 'Sequential',
+  irrigationStations: 2,
+  irrigationDurationSec: 90,
+  irrigationIntervalMin: 60,
+  daytimeIrrigationOnly: true,
+  buzzerMuted: false,
 };
 
 export const INTELLILINK_GATEWAYS: IntelliLinkGateway[] = [

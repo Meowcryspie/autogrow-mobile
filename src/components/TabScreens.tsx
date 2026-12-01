@@ -215,7 +215,7 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
           </Text>
         </View>
         <Text style={styles.mutedSmall}>
-          {activeFarm.name} · Safe Target Band: 1.4 – 2.6 mS
+          Plant Food Strength in Water · {activeFarm.name} · Target: 1.4 – 2.6 mS
         </Text>
         <TrendSparkChartSvg
           values={ecSeries}
@@ -236,7 +236,9 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
             {avgPh.toFixed(2)} pH
           </Text>
         </View>
-        <Text style={styles.mutedSmall}>Safe Target Band: 5.5 – 6.2 pH</Text>
+        <Text style={styles.mutedSmall}>
+          How easily roots absorb food · Safe Band: 5.5 – 6.2 pH
+        </Text>
         <TrendSparkChartSvg
           values={phSeries}
           safeMin={5.5}
@@ -256,7 +258,9 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
             {avgVpd.toFixed(2)} kPa
           </Text>
         </View>
-        <Text style={styles.mutedSmall}>Optimal Transpiration: 0.8 – 1.2 kPa</Text>
+        <Text style={styles.mutedSmall}>
+          How fast leaves pull water & breathe · Ideal: 0.8 – 1.2 kPa
+        </Text>
         <TrendSparkChartSvg
           values={vpdSeries}
           safeMin={0.8}
@@ -1422,6 +1426,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onConfigureConnection,
   onResetCredentials,
 }) => {
+  const [showSiteWalkthrough, setShowSiteWalkthrough] = useState(false);
   const [showRecipeManual, setShowRecipeManual] = useState(false);
   const [fullName, setFullName] = useState(operatorProfile.fullName);
   const [email, setEmail] = useState(operatorProfile.email);
@@ -1615,6 +1620,34 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         >
           <Text style={styles.primaryDarkBtnText}>Save Profile & Preferences</Text>
         </TouchableOpacity>
+      </View>
+
+      {/* On-Site Quick Walkthrough for Beginners */}
+      <View style={styles.whiteCard}>
+        <TouchableOpacity
+          style={styles.rowBetweenCenter}
+          onPress={() => setShowSiteWalkthrough((v) => !v)}
+        >
+          <Text style={{ fontSize: 13, fontWeight: '800', color: '#111827' }}>
+            On-Site Walkthrough (New Staff Guide)
+          </Text>
+          <Text style={{ fontSize: 11, fontWeight: '700', color: '#15803D' }}>
+            {showSiteWalkthrough ? 'Hide' : 'Read'}
+          </Text>
+        </TouchableOpacity>
+        {showSiteWalkthrough && (
+          <View style={{ marginTop: 8, gap: 4 }}>
+            <Text style={styles.mutedSmall}>
+              • What you control on site: One small Raspberry Pi (IntelliLink) plugs via USB into dosing pumps/boxes (IntelliDose).
+            </Text>
+            <Text style={styles.mutedSmall}>
+              • If water food (EC) is low → pumps add Nutrient A & B automatically. If pH is high → pump adds Acid automatically.
+            </Text>
+            <Text style={styles.mutedSmall}>
+              • Emergency stop: Switch Dosing Mode to OFF on any controller to immediately freeze all pumps.
+            </Text>
+          </View>
+        )}
       </View>
 
       {/* Recipe Manual (Full Crop Feeding Reference Library) */}
