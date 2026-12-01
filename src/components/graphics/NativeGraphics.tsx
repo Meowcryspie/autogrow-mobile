@@ -1,5 +1,5 @@
 import React from 'react';
-import Svg, { Path, Polygon, Ellipse, Line, G, Text as SvgText } from 'react-native-svg';
+import Svg, { Path, Polygon, Ellipse, Line, G, Rect, Text as SvgText } from 'react-native-svg';
 
 const U = 22;
 const ORIGIN_X = 159;
@@ -246,6 +246,88 @@ export const EcGaugeSvg: React.FC<EcGaugeSvgProps> = ({ ec, target, lowLimit, hi
       <SvgText x={cx} y={cy + 10} textAnchor="middle" fill="#6B7280" fontSize={12} fontWeight="700">
         mS/cm
       </SvgText>
+    </Svg>
+  );
+};
+
+interface TrendSparkChartSvgProps {
+  values: number[];
+  safeMin: number;
+  safeMax: number;
+  strokeColor: string;
+  bandColor: string;
+  labels: string[];
+}
+
+export const TrendSparkChartSvg: React.FC<TrendSparkChartSvgProps> = ({
+  values,
+  safeMin,
+  safeMax,
+  strokeColor,
+  bandColor,
+  labels,
+}) => {
+  const w = 310;
+  const h = 88;
+  const padL = 8;
+  const padR = 8;
+  const padT = 10;
+  const padB = 18;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+
+  const allVals = [...values, safeMin, safeMax];
+  const rawMin = Math.min(...allVals);
+  const rawMax = Math.max(...allVals);
+  const span = Math.max(0.2, rawMax - rawMin);
+  const yMin = rawMin - span * 0.15;
+  const yMax = rawMax + span * 0.15;
+
+  const toY = (v: number) =>
+    padT + plotH - ((v - yMin) / Math.max(0.01, yMax - yMin)) * plotH;
+  const toX = (idx: number) =>
+    padL + (idx / Math.max(1, values.length - 1)) * plotW;
+
+  const bandTop = toY(safeMax);
+  const bandBot = toY(safeMin);
+  const lineD = values
+    .map((v, i) => `${i === 0 ? 'M' : 'L'} ${toX(i).toFixed(1)} ${toY(v).toFixed(1)}`)
+    .join(' ');
+
+  const lastX = toX(values.length - 1);
+  const lastY = toY(values[values.length - 1] ?? safeMin);
+
+  return (
+    <Svg viewBox={`0 0 ${w} ${h}`} width="100%" height={88}>
+      <Rect
+        x={padL}
+        y={bandTop}
+        width={plotW}
+        height={Math.max(4, bandBot - bandTop)}
+        rx={4}
+        fill={bandColor}
+        opacity={0.45}
+      />
+      <Line x1={padL} y1={bandTop} x2={w - padR} y2={bandTop} stroke={strokeColor} strokeWidth={0.7} strokeDasharray="3 3" opacity={0.45} />
+      <Line x1={padL} y1={bandBot} x2={w - padR} y2={bandBot} stroke={strokeColor} strokeWidth={0.7} strokeDasharray="3 3" opacity={0.45} />
+      <Path d={lineD} fill="none" stroke={strokeColor} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" />
+      <Ellipse cx={lastX} cy={lastY} rx={4} ry={4} fill={strokeColor} />
+      {labels.map((lbl, idx) => {
+        const lx = padL + (idx / Math.max(1, labels.length - 1)) * plotW;
+        return (
+          <SvgText
+            key={`${lbl}-${idx}`}
+            x={lx}
+            y={h - 3}
+            fontSize={9}
+            fontWeight="600"
+            fill="#94A3B8"
+            textAnchor={idx === 0 ? 'start' : idx === labels.length - 1 ? 'end' : 'middle'}
+          >
+            {lbl}
+          </SvgText>
+        );
+      })}
     </Svg>
   );
 };

@@ -1,12 +1,16 @@
 import React, { useState } from 'react';
 import { Text, TextInput, TouchableOpacity, View } from 'react-native';
 import {
+  CheckSquare,
   ChevronRight,
   Cpu,
   Pencil,
   Plus,
   QrCode,
+  RefreshCw,
+  Square,
   Trash2,
+  Wifi,
 } from 'lucide-react-native';
 import type {
   ConnectionMode,
@@ -14,7 +18,9 @@ import type {
   FacilityNode,
   FacilityType,
   FarmEstate,
+  GatewayLogEntry,
   IntelliLinkGateway,
+  SiteTask,
 } from '../types/telemetry';
 import type {
   AddFacilityInput,
@@ -567,7 +573,18 @@ interface ControllersListViewProps {
   farm: FarmEstate;
   facility: FacilityNode;
   selectedControllerId: string;
+  gateways: IntelliLinkGateway[];
+  gatewayLogs: GatewayLogEntry[];
+  siteTasks: SiteTask[];
   onSelectController: (controllerId: string) => void;
+  onToggleTask: (taskId: string) => void;
+  onAddTask: (
+    farmId: string,
+    facilityId: string,
+    title: string,
+    category: SiteTask['category']
+  ) => { ok: true } | { ok: false; error: string };
+  onRescanGateway: (intelliLinkId: string) => void;
   onRenameController: (
     farmId: string,
     facilityId: string,
@@ -585,13 +602,39 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
   farm,
   facility,
   selectedControllerId,
+  gateways,
+  gatewayLogs,
+  siteTasks,
   onSelectController,
+  onToggleTask,
+  onAddTask,
+  onRescanGateway,
   onRenameController,
   onDeleteController,
 }) => {
   const [editingCtrlId, setEditingCtrlId] = useState<string | null>(null);
   const [draftLabel, setDraftLabel] = useState('');
   const [ctrlErr, setCtrlErr] = useState<string | null>(null);
+  const [newTaskTitle, setNewTaskTitle] = useState('');
+  const [taskErr, setTaskErr] = useState<string | null>(null);
+
+  const primaryPiId =
+    facility.controllers[0]?.intelliLinkId ||
+    gateways.find((g) => g.farmId === farm.id)?.id ||
+    gateways[0]?.id ||
+    'IL-PI-01';
+  const pairedGateway =
+    gateways.find((g) => g.id === primaryPiId) ||
+    gateways.find((g) => g.farmId === farm.id) ||
+    gateways[0];
+  const facilityLogs = gatewayLogs.filter((l) => l.intelliLinkId === primaryPiId).slice(0, 4);
+  const facilityTasks = siteTasks.filter(
+    (t) => t.facilityId === facility.id || (t.farmId === farm.id && !facilityTasksFallbackUsed(siteTasks, facility.id))
+  );
+
+  function facilityTasksFallbackUsed(all: SiteTask[], facId: string) {
+    return all.some((item) => item.facilityId === facId);
+  }
 
   const startEdit = (id: string, currentName: string) => {
     setCtrlErr(null);
@@ -763,6 +806,127 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
           </View>
         );
       })}
+
+      {/* IntelliLink Gateway & Connection Log (Inside the Facility where Pi lives) */}
+      {pairedGateway && (
+        <View style={styles.whiteCard}>
+          <View style={styles.rowBetweenCenter}>
+            <View style={[styles.rowGap8, { flex: 1 }]}>
+              <Wifi size={15} color="#15803D" />
+              <View style={{ flex: 1 }}>
+                <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#111827' }}>
+                  IntelliLink · {pairedGateway.id}
+                </Text>
+                <Text style={styles.mutedSmall}>
+                  {pairedGateway.ipAddress} · {pairedGateway.uplink} · {pairedGateway.firmware}
+                </Text>
+              </View>
+            </View>
+            <TouchableOpacity
+              onPress={() => onRescanGateway(pairedGateway.id)}
+              style={styles.crumbChip}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                <RefreshCw size={10} color="#15803D" />
+                <Text style={[styles.crumbChipText, { color: '#15803D' }]}>Re-scan Pi</Text>
+              </View>
+            </TouchableOpacity>
+          </View>
+
+          <View style={{ marginTop: 10, gap: 5 }}>
+            <Text style={styles.inputLabel}>Connection & Serial Log</Text>
+            {facilityLogs.map((log) => (
+              <View
+                key={log.id}
+                style={{
+                  borderLeftWidth: 2,
+                  borderLeftColor:
+                    log.level === 'ERROR'
+                      ? '#DC2626'
+                      : log.level === 'WARN'
+                        ? '#D97706'
+                        : '#15803D',
+                  paddingLeft: 8,
+                  paddingVertical: 2,
+                }}
+              >
+                <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#475569' }}>
+                  {log.timestamp} · {log.level}
+                </Text>
+                <Text style={{ fontSize: 11, color: '#111827' }}>{log.message}</Text>
+              </View>
+            ))}
+          </View>
+        </View>
+      )}
+
+      {/* Site Tasks & Probe Calibration Checklist (Inside Farm / Facility) */}
+      <View style={styles.whiteCard}>
+        <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#111827', marginBottom: 6 }}>
+          Facility Tasks & Calibrations
+        </Text>
+        <View style={{ gap: 6 }}>
+          {facilityTasks.map((t) => (
+            <TouchableOpacity
+              key={t.id}
+              onPress={() => onToggleTask(t.id)}
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 8,
+                paddingVertical: 6,
+                borderBottomWidth: 1,
+                borderBottomColor: '#F3F4F6',
+              }}
+            >
+              {t.completed ? (
+                <CheckSquare size={16} color="#15803D" />
+              ) : (
+                <Square size={16} color="#6B7280" />
+              )}
+              <View style={{ flex: 1 }}>
+                <Text
+                  style={{
+                    fontSize: 12,
+                    fontWeight: '700',
+                    color: t.completed ? '#9CA3AF' : '#111827',
+                    textDecorationLine: t.completed ? 'line-through' : 'none',
+                  }}
+                >
+                  {t.title}
+                </Text>
+                <Text style={styles.mutedSmall}>
+                  {t.category} · {t.dueLabel}
+                </Text>
+              </View>
+            </TouchableOpacity>
+          ))}
+        </View>
+        <View style={[styles.actionPairRow, { marginTop: 10 }]}>
+          <TextInput
+            value={newTaskTitle}
+            onChangeText={setNewTaskTitle}
+            placeholder="Add calibration or tank task..."
+            placeholderTextColor="#9CA3AF"
+            style={[styles.textInput, { flex: 1 }]}
+          />
+          <TouchableOpacity
+            style={styles.smallPulseBtn}
+            onPress={() => {
+              const res = onAddTask(farm.id, facility.id, newTaskTitle, 'Inspection');
+              if (!res.ok) {
+                setTaskErr(res.error);
+              } else {
+                setTaskErr(null);
+                setNewTaskTitle('');
+              }
+            }}
+          >
+            <Text style={styles.smallPulseBtnText}>+ Task</Text>
+          </TouchableOpacity>
+        </View>
+        {taskErr && <Text style={styles.errorText}>{taskErr}</Text>}
+      </View>
     </View>
   );
 };
@@ -942,10 +1106,10 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
     <View style={styles.screenGap}>
       <View>
         <View style={styles.rowBetweenCenter}>
-          <Text style={styles.sectionHeading}>Scan QR or Link Controller</Text>
+          <Text style={styles.sectionHeading}>Pair IntelliLink or Scan QR</Text>
           <View style={[styles.pillBadge, { backgroundColor: '#DCFCE7' }]}>
             <Text style={[styles.pillBadgeText, { color: '#15803D' }]}>
-              QR SCAN & LINK
+              INTELLILINK QR
             </Text>
           </View>
         </View>

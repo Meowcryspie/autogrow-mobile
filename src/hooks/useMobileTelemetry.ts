@@ -7,21 +7,29 @@ import type {
   ConnectionMode,
   ControllerModel,
   ControllerSettings,
+  CropRecipe,
   FacilityNode,
   FacilityType,
   FarmEstate,
+  GatewayLogEntry,
+  HistoricalAlarmRecord,
   IntelliLinkGateway,
   OperatorProfile,
   SensorType,
+  SiteTask,
   TelemetryMetrics,
   YieldBatchRecord,
   ZoneSetpoint,
 } from '../types/telemetry';
 import {
+  AI_CROP_RECIPES,
   buildAutoDiscoveredSensors,
   DEFAULT_CONTROLLER_SETTINGS,
   DEFAULT_OPERATOR_PROFILE,
+  HISTORICAL_ALARMS,
   INITIAL_FARMS_DATA,
+  INITIAL_GATEWAY_LOGS,
+  INITIAL_SITE_TASKS,
   INTELLILINK_GATEWAYS,
   YIELD_BATCHES,
 } from '../data/farmsSeed';
@@ -117,6 +125,12 @@ export function useMobileTelemetry() {
   const [farms, setFarms] = useState<FarmEstate[]>(INITIAL_FARMS_DATA);
   const [gateways, setGateways] = useState<IntelliLinkGateway[]>(INTELLILINK_GATEWAYS);
   const [yieldBatches, setYieldBatches] = useState<YieldBatchRecord[]>(YIELD_BATCHES);
+  const [siteTasks, setSiteTasks] = useState<SiteTask[]>(INITIAL_SITE_TASKS);
+  const [gatewayLogs, setGatewayLogs] = useState<GatewayLogEntry[]>(INITIAL_GATEWAY_LOGS);
+  const [historicalAlarms, setHistoricalAlarms] = useState<HistoricalAlarmRecord[]>(
+    HISTORICAL_ALARMS
+  );
+  const [cropRecipes] = useState<CropRecipe[]>(AI_CROP_RECIPES);
   const [operatorProfile, setOperatorProfile] = useState<OperatorProfile>(
     DEFAULT_OPERATOR_PROFILE
   );
@@ -1135,7 +1149,25 @@ export function useMobileTelemetry() {
   };
 
   const acknowledgeAlarm = async (alarmId: string) => {
+    const target = activeAlarms.find((a) => a.alarm_id === alarmId);
     setActiveAlarms((prev) => prev.filter((a) => a.alarm_id !== alarmId));
+    if (target) {
+      setHistoricalAlarms((prev) => [
+        {
+          id: `hist-${Date.now()}`,
+          severity: target.severity === 'CRITICAL' ? 'CRITICAL' : 'WARNING',
+          timeframe: '24H',
+          timestamp: 'Just now',
+          farmName: target.farm_name || selectedFarm.name,
+          facilityName: selectedFacility.name,
+          controllerSerial: target.controller_serial || selectedController.serial,
+          reason: target.message,
+          duration: 'Active until ack',
+          resolution: 'ACKNOWLEDGED',
+        },
+        ...prev,
+      ]);
+    }
     if (connectionMode === 'DEMO_SAFE' || !validatedHttpRef.current) return;
 
     const controller = new AbortController();
@@ -1155,10 +1187,94 @@ export function useMobileTelemetry() {
     }
   };
 
+  const toggleSiteTask = useCallback((taskId: string) => {
+    setSiteTasks((prev) =>
+      prev.map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              completed: !t.completed,
+              dueLabel: !t.completed ? 'Completed just now' : 'Pending verification',
+            }
+          : t
+      )
+    );
+  }, []);
+
+  const addSiteTask = useCallback(
+    (
+      farmId: string,
+      facilityId: string,
+      title: string,
+      category: SiteTask['category']
+    ): { ok: true } | { ok: false; error: string } => {
+      const clean = title.trim();
+      if (clean.length < 3) return { ok: false, error: 'Task title must be at least 3 chars.' };
+      setSiteTasks((prev) => [
+        {
+          id: `task-${Date.now()}`,
+          farmId,
+          facilityId,
+          title: clean,
+          category,
+          dueLabel: 'Scheduled · Today',
+          completed: false,
+        },
+        ...prev,
+      ]);
+      return { ok: true };
+    },
+    []
+  );
+
+  const rescanGateway = useCallback((intelliLinkId: string) => {
+    const now = new Date();
+    const ts = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+    setGatewayLogs((prev) => [
+      {
+        id: `log-${Date.now()}`,
+        intelliLinkId,
+        timestamp: ts,
+        level: 'OK',
+        message: `Manual USB/Modbus bus re-scan completed on ${intelliLinkId} · all linked probes responsive`,
+      },
+      ...prev,
+    ]);
+  }, []);
+
+  const applyRecipeToFacility = useCallback(
+    (farmId: string, facilityId: string, recipe: CropRecipe) => {
+      setFarms((prev) =>
+        prev.map((f) => {
+          if (f.id !== farmId) return f;
+          return {
+            ...f,
+            facilities: f.facilities.map((fac) => {
+              if (fac.id !== facilityId) return fac;
+              return {
+                ...fac,
+                metrics: {
+                  ...fac.metrics,
+                  targetEc: recipe.targetEc,
+                  targetPh: recipe.targetPh,
+                },
+              };
+            }),
+          };
+        })
+      );
+    },
+    []
+  );
+
   return {
     farms,
     gateways,
     yieldBatches,
+    siteTasks,
+    gatewayLogs,
+    historicalAlarms,
+    cropRecipes,
     operatorProfile,
     attentionCount,
     thresholdBreaches,
@@ -1186,6 +1302,10 @@ export function useMobileTelemetry() {
     addYieldBatch,
     updateYieldBatch,
     deleteYieldBatch,
+    toggleSiteTask,
+    addSiteTask,
+    rescanGateway,
+    applyRecipeToFacility,
     updateOperatorProfile,
     metrics,
     actuators,

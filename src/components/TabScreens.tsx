@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Platform, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import {
+  Activity,
   Bell,
   ChevronRight,
   CircleCheck,
@@ -8,6 +9,7 @@ import {
   Pencil,
   ShieldCheck,
   Sliders,
+  Sparkles,
   Trash2,
   TrendingUp,
   UserCheck,
@@ -18,315 +20,298 @@ import type {
   AlarmEvent,
   ConnectionMode,
   ControllerSettings,
+  CropRecipe,
   FacilityNode,
   FarmEstate,
+  HistoricalAlarmRecord,
   IntelliLinkGateway,
   OperatorProfile,
   YieldBatchRecord,
 } from '../types/telemetry';
 import type {
-  AddGatewayInput,
   DerivedThresholdBreach,
   RecordHarvestInput,
 } from '../hooks/useMobileTelemetry';
+import { TrendSparkChartSvg } from './graphics/NativeGraphics';
 import { calculateHarvestMetrics } from '../utils/qrParser';
 import { mobileStyles as styles } from '../styles/mobileStyles';
 
-/* ==================== TAB 1: DEVICE (INTELLILINK GATEWAY CRUD + RENAME) ==================== */
-interface DeviceHubViewProps {
+/* ==================== TAB 1: TRENDS (EC / PH / VPD + INTELLILINK SCHEMATIC) ==================== */
+interface TrendsHubViewProps {
   farms: FarmEstate[];
   gateways: IntelliLinkGateway[];
-  showAddGw: boolean;
-  onCloseAddGw: () => void;
-  onInspectController: (
-    farmId: string,
-    facilityId: string,
-    controllerId: string
-  ) => void;
-  onAddGateway: (input: AddGatewayInput) => { ok: true } | { ok: false; error: string };
-  onRenameGateway: (
-    gatewayId: string,
-    updates: { name: string; ipAddress: string; farmId: string }
-  ) => { ok: true } | { ok: false; error: string };
-  onDeleteGateway: (gatewayId: string) => { ok: true } | { ok: false; error: string };
+  onInspectFacility: (farmId: string, facilityId: string) => void;
 }
 
-export const DeviceHubView: React.FC<DeviceHubViewProps> = ({
+export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
   farms,
   gateways,
-  showAddGw,
-  onCloseAddGw,
-  onInspectController,
-  onAddGateway,
-  onRenameGateway,
-  onDeleteGateway,
+  onInspectFacility,
 }) => {
-  const [gwId, setGwId] = useState('');
-  const [gwName, setGwName] = useState('');
-  const [gwIp, setGwIp] = useState('192.168.10.2');
-  const [gwFarmId, setGwFarmId] = useState(farms[0]?.id || '');
-  const [gwUplink, setGwUplink] = useState<'Ethernet LAN' | 'Wi-Fi 2.4 GHz'>('Ethernet LAN');
-  const [gwErr, setGwErr] = useState<string | null>(null);
+  const [scopeFarmId, setScopeFarmId] = useState<string>('ALL');
+  const [timeframe, setTimeframe] = useState<'24H' | '7D'>('24H');
 
-  const [editingGwId, setEditingGwId] = useState<string | null>(null);
-  const [draftName, setDraftName] = useState('');
-  const [draftIp, setDraftIp] = useState('');
+  const scopedFarms =
+    scopeFarmId === 'ALL' ? farms : farms.filter((f) => f.id === scopeFarmId);
 
-  const handleCreate = () => {
-    setGwErr(null);
-    const res = onAddGateway({
-      id: gwId,
-      name: gwName,
-      farmId: gwFarmId || farms[0].id,
-      uplink: gwUplink,
-      ipAddress: gwIp,
-    });
-    if (!res.ok) {
-      setGwErr(res.error);
-      return;
-    }
-    setGwId('');
-    setGwName('');
-    onCloseAddGw();
-  };
+  const growingFacs: FacilityNode[] = [];
+  scopedFarms.forEach((f) =>
+    f.facilities.forEach((fac) => {
+      if (fac.metrics.ec > 0) growingFacs.push(fac);
+    })
+  );
+
+  const avgEc =
+    growingFacs.length > 0
+      ? growingFacs.reduce((s, fac) => s + fac.metrics.ec, 0) / growingFacs.length
+      : 2.0;
+  const avgPh =
+    growingFacs.length > 0
+      ? growingFacs.reduce((s, fac) => s + fac.metrics.ph, 0) / growingFacs.length
+      : 5.85;
+  const avgVpd =
+    growingFacs.length > 0
+      ? growingFacs.reduce((s, fac) => s + fac.metrics.vpd, 0) / growingFacs.length
+      : 1.05;
+
+  const ecSeries =
+    timeframe === '24H'
+      ? [avgEc - 0.14, avgEc - 0.08, avgEc - 0.02, avgEc + 0.06, avgEc + 0.03, avgEc - 0.04, avgEc]
+      : [avgEc - 0.22, avgEc - 0.12, avgEc + 0.05, avgEc + 0.11, avgEc - 0.06, avgEc + 0.02, avgEc];
+  const phSeries =
+    timeframe === '24H'
+      ? [avgPh - 0.1, avgPh - 0.04, avgPh + 0.05, avgPh + 0.11, avgPh + 0.04, avgPh - 0.02, avgPh]
+      : [avgPh - 0.15, avgPh - 0.05, avgPh + 0.12, avgPh + 0.08, avgPh - 0.06, avgPh + 0.03, avgPh];
+  const vpdSeries =
+    timeframe === '24H'
+      ? [avgVpd - 0.18, avgVpd - 0.06, avgVpd + 0.14, avgVpd + 0.21, avgVpd + 0.09, avgVpd - 0.03, avgVpd]
+      : [avgVpd - 0.12, avgVpd + 0.08, avgVpd + 0.18, avgVpd - 0.05, avgVpd + 0.1, avgVpd + 0.02, avgVpd];
+
+  const timeLabels =
+    timeframe === '24H' ? ['00:00', '08:00', '16:00', 'Now'] : ['7d', '5d', '2d', 'Today'];
+
+  const scopedGateways =
+    scopeFarmId === 'ALL'
+      ? gateways
+      : gateways.filter((g) => g.farmId === scopeFarmId);
 
   return (
     <View style={styles.screenGap}>
       <View style={styles.rowBetweenCenter}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.sectionHeading}>IntelliLink Gateways</Text>
+          <Text style={styles.sectionHeading}>Trends & Link Health</Text>
           <Text style={styles.mutedSmall}>
-            On-site Raspberry Pi Bridges & USB/Inline Site Controllers
+            Core Stability (EC · pH · VPD) & IntelliLink Schematic
           </Text>
         </View>
         <View style={[styles.pillBadge, { backgroundColor: '#DCFCE7' }]}>
           <Text style={[styles.pillBadgeText, { color: '#15803D' }]}>
-            {gateways.length} GATEWAYS
+            {timeframe} VIEW
           </Text>
         </View>
       </View>
 
-      {showAddGw && (
-        <View style={styles.whiteCard}>
-          <Text style={[styles.cardSubTitle, { color: '#111827' }]}>
-            Register On-Site Raspberry Pi Bridge
-          </Text>
-          <TextInput
-            value={gwId}
-            onChangeText={setGwId}
-            placeholder="Gateway ID (e.g. IL-PI-04)"
-            autoCapitalize="characters"
-            style={[styles.textInput, { marginBottom: 8 }]}
-          />
-          <TextInput
-            value={gwName}
-            onChangeText={setGwName}
-            placeholder="Display Name (e.g. Bay 4 Pi Gateway)"
-            style={[styles.textInput, { marginBottom: 8 }]}
-          />
-          <TextInput
-            value={gwIp}
-            onChangeText={setGwIp}
-            placeholder="LAN IP (e.g. 192.168.40.2)"
-            style={[styles.textInput, { marginBottom: 8 }]}
-          />
-          <Text style={styles.inputLabel}>Assign to Farm</Text>
-          <View style={[styles.presetRow, { marginBottom: 8 }]}>
-            {farms.map((f) => (
-              <TouchableOpacity
-                key={f.id}
-                style={[styles.presetBtn, gwFarmId === f.id && styles.presetBtnActive]}
-                onPress={() => setGwFarmId(f.id)}
-              >
-                <Text style={[styles.presetText, gwFarmId === f.id && styles.presetTextActive]}>
-                  {f.name.split(' ')[0]}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-          <View style={[styles.presetRow, { marginBottom: 8 }]}>
-            {(['Ethernet LAN', 'Wi-Fi 2.4 GHz'] as const).map((u) => (
-              <TouchableOpacity
-                key={u}
-                style={[styles.presetBtn, gwUplink === u && styles.presetBtnActive]}
-                onPress={() => setGwUplink(u)}
-              >
-                <Text style={[styles.presetText, gwUplink === u && styles.presetTextActive]}>
-                  {u}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-          {gwErr && <Text style={styles.errorText}>{gwErr}</Text>}
-          <TouchableOpacity style={styles.primaryDarkBtn} onPress={handleCreate}>
-            <Text style={styles.primaryDarkBtnText}>Save Gateway</Text>
+      {/* Farm Scope & 24H / 7D Toggle */}
+      <View style={styles.whiteCard}>
+        <View style={[styles.presetRow, { marginBottom: 8 }]}>
+          <TouchableOpacity
+            style={[styles.presetBtn, scopeFarmId === 'ALL' && styles.presetBtnActive]}
+            onPress={() => setScopeFarmId('ALL')}
+          >
+            <Text style={[styles.presetText, scopeFarmId === 'ALL' && styles.presetTextActive]}>
+              All Farms
+            </Text>
           </TouchableOpacity>
+          {farms.map((f) => (
+            <TouchableOpacity
+              key={f.id}
+              style={[styles.presetBtn, scopeFarmId === f.id && styles.presetBtnActive]}
+              onPress={() => setScopeFarmId(f.id)}
+            >
+              <Text style={[styles.presetText, scopeFarmId === f.id && styles.presetTextActive]}>
+                {f.name.split(' ')[0]}
+              </Text>
+            </TouchableOpacity>
+          ))}
         </View>
-      )}
+        <View style={styles.actionPairRow}>
+          {(['24H', '7D'] as const).map((tf) => (
+            <TouchableOpacity
+              key={tf}
+              style={[styles.presetBtn, timeframe === tf && styles.presetBtnActive]}
+              onPress={() => setTimeframe(tf)}
+            >
+              <Text style={[styles.presetText, timeframe === tf && styles.presetTextActive]}>
+                {tf === '24H' ? 'Last 24 Hours' : 'Last 7 Days'}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </View>
 
-      {gateways.map((gw) => {
-        const farmObj = farms.find((f) => f.id === gw.farmId);
-        const isEditing = editingGwId === gw.id;
-        const childControllers: {
-          farmId: string;
-          facilityId: string;
-          facilityName: string;
-          ctrl: FacilityNode['controllers'][number];
-        }[] = [];
+      {/* 3 Essential Charts */}
+      <View style={styles.whiteCard}>
+        <View style={styles.rowBetweenCenter}>
+          <Text style={{ fontSize: 13, fontWeight: '800', color: '#111827' }}>
+            EC Conductivity
+          </Text>
+          <Text style={{ fontSize: 14, fontWeight: '900', color: '#15803D' }}>
+            {avgEc.toFixed(2)} mS/cm
+          </Text>
+        </View>
+        <Text style={styles.mutedSmall}>Safe Target Band: 1.4 – 2.6 mS</Text>
+        <TrendSparkChartSvg
+          values={ecSeries}
+          safeMin={1.4}
+          safeMax={2.6}
+          strokeColor="#15803D"
+          bandColor="#BBF7D0"
+          labels={timeLabels}
+        />
+      </View>
 
-        farms.forEach((f) =>
-          f.facilities.forEach((fac) =>
-            fac.controllers.forEach((c) => {
-              if (c.intelliLinkId === gw.id) {
-                childControllers.push({
-                  farmId: f.id,
-                  facilityId: fac.id,
-                  facilityName: fac.name,
-                  ctrl: c,
-                });
-              }
-            })
-          )
-        );
+      <View style={styles.whiteCard}>
+        <View style={styles.rowBetweenCenter}>
+          <Text style={{ fontSize: 13, fontWeight: '800', color: '#111827' }}>
+            pH Acidity Drift
+          </Text>
+          <Text style={{ fontSize: 14, fontWeight: '900', color: '#0284C7' }}>
+            {avgPh.toFixed(2)} pH
+          </Text>
+        </View>
+        <Text style={styles.mutedSmall}>Safe Target Band: 5.5 – 6.2 pH</Text>
+        <TrendSparkChartSvg
+          values={phSeries}
+          safeMin={5.5}
+          safeMax={6.2}
+          strokeColor="#0284C7"
+          bandColor="#BAE6FD"
+          labels={timeLabels}
+        />
+      </View>
 
-        return (
-          <View key={gw.id} style={styles.whiteCard}>
-            <View style={styles.rowBetweenCenter}>
-              <View style={[styles.rowGap8, { flex: 1 }]}>
-                <Cpu size={16} color="#15803D" />
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontSize: 14, fontWeight: '800', color: '#111827' }}>
-                    {gw.name}
-                  </Text>
-                  <Text style={styles.monoSmall}>
-                    ID: {gw.id} · {gw.ipAddress}
+      <View style={styles.whiteCard}>
+        <View style={styles.rowBetweenCenter}>
+          <Text style={{ fontSize: 13, fontWeight: '800', color: '#111827' }}>
+            Vapor Pressure Deficit (VPD)
+          </Text>
+          <Text style={{ fontSize: 14, fontWeight: '900', color: '#D97706' }}>
+            {avgVpd.toFixed(2)} kPa
+          </Text>
+        </View>
+        <Text style={styles.mutedSmall}>Optimal Transpiration: 0.8 – 1.2 kPa</Text>
+        <TrendSparkChartSvg
+          values={vpdSeries}
+          safeMin={0.8}
+          safeMax={1.2}
+          strokeColor="#D97706"
+          bandColor="#FDE68A"
+          labels={timeLabels}
+        />
+      </View>
+
+      {/* IntelliLink Connection Schematic */}
+      <View style={styles.whiteCard}>
+        <View style={[styles.rowGap8, { marginBottom: 6 }]}>
+          <Activity size={16} color="#15803D" />
+          <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#111827' }}>
+            IntelliLink Connection Schematic
+          </Text>
+        </View>
+        <Text style={[styles.mutedSmall, { marginBottom: 10 }]}>
+          Live path from Cloud → Raspberry Pi Gateway → Physical Controllers
+        </Text>
+
+        {scopedGateways.map((gw) => {
+          const farmObj = farms.find((f) => f.id === gw.farmId);
+          const links: {
+            facilityId: string;
+            facilityName: string;
+            ctrl: FacilityNode['controllers'][number];
+          }[] = [];
+          farms.forEach((f) =>
+            f.facilities.forEach((fac) =>
+              fac.controllers.forEach((c) => {
+                if (c.intelliLinkId === gw.id) {
+                  links.push({ facilityId: fac.id, facilityName: fac.name, ctrl: c });
+                }
+              })
+            )
+          );
+          const hasIssue =
+            gw.status === 'OFFLINE' || links.some((l) => l.ctrl.status === 'ATTENTION');
+
+          return (
+            <View
+              key={gw.id}
+              style={{
+                borderWidth: 1,
+                borderColor: hasIssue ? '#F59E0B' : '#E5E7EB',
+                backgroundColor: hasIssue ? '#FFFBEB' : '#F8FAFC',
+                borderRadius: 10,
+                padding: 10,
+                marginBottom: 8,
+                gap: 6,
+              }}
+            >
+              <View style={styles.rowBetweenCenter}>
+                <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#111827' }}>
+                  Cloud ──TLS──▶ {gw.id} ({farmObj?.name.split(' ')[0] || 'Site'})
+                </Text>
+                <View
+                  style={[
+                    styles.pillBadge,
+                    { backgroundColor: gw.status === 'ONLINE' ? '#DCFCE7' : '#FEE2E2' },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.pillBadgeText,
+                      { color: gw.status === 'ONLINE' ? '#15803D' : '#DC2626' },
+                    ]}
+                  >
+                    {gw.status}
                   </Text>
                 </View>
               </View>
-              <TouchableOpacity
-                style={styles.crumbChip}
-                onPress={() => {
-                  if (isEditing) {
-                    setEditingGwId(null);
-                  } else {
-                    setEditingGwId(gw.id);
-                    setDraftName(gw.name);
-                    setDraftIp(gw.ipAddress);
-                  }
-                }}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                  <Pencil size={10} color="#4B5563" />
-                  <Text style={styles.crumbChipText}>{isEditing ? 'Close' : 'Edit'}</Text>
-                </View>
-              </TouchableOpacity>
-            </View>
 
-            <Text style={[styles.mutedSmall, { marginTop: 4, marginBottom: 8 }]}>
-              Site: {farmObj?.name || 'Unassigned'} · {gw.uplink} · {gw.firmware}
-            </Text>
-
-            {isEditing && (
-              <View
-                style={{
-                  marginBottom: 10,
-                  padding: 10,
-                  borderRadius: 8,
-                  backgroundColor: '#F8FAFC',
-                  borderWidth: 1,
-                  borderColor: '#E2E8F0',
-                  gap: 6,
-                }}
-              >
-                <TextInput
-                  value={draftName}
-                  onChangeText={setDraftName}
-                  placeholder="Gateway Display Name"
-                  style={styles.textInput}
-                />
-                <TextInput
-                  value={draftIp}
-                  onChangeText={setDraftIp}
-                  placeholder="LAN IP Address"
-                  style={styles.textInput}
-                />
-                <View style={styles.actionPairRow}>
+              {links.map((l) => {
+                const isErr = l.ctrl.status === 'ATTENTION';
+                return (
                   <TouchableOpacity
-                    style={[styles.primaryEmeraldBtn, { flex: 1 }]}
-                    onPress={() => {
-                      const res = onRenameGateway(gw.id, {
-                        name: draftName,
-                        ipAddress: draftIp,
-                        farmId: gw.farmId,
-                      });
-                      if (!res.ok) setGwErr(res.error);
-                      else setEditingGwId(null);
+                    key={l.ctrl.id}
+                    onPress={() =>
+                      onInspectFacility(farmObj?.id || farms[0].id, l.facilityId)
+                    }
+                    style={{
+                      flexDirection: 'row',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      paddingLeft: 10,
+                      paddingVertical: 4,
+                      borderLeftWidth: 2,
+                      borderLeftColor: isErr ? '#DC2626' : '#15803D',
                     }}
                   >
-                    <Text style={styles.primaryDarkBtnText}>Save</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[
-                      styles.secondaryOutlineBtn,
-                      { marginTop: 0, borderColor: '#FCA5A5', backgroundColor: '#FEF2F2' },
-                    ]}
-                    onPress={() => {
-                      const res = onDeleteGateway(gw.id);
-                      if (!res.ok) setGwErr(res.error);
-                      else setEditingGwId(null);
-                    }}
-                  >
-                    <Trash2 size={14} color="#DC2626" />
-                    <Text style={{ fontSize: 12, fontWeight: '700', color: '#DC2626' }}>
-                      Delete
+                    <Text style={{ fontSize: 11.5, color: '#334155', flex: 1 }}>
+                      └─ {l.ctrl.usbPort} ──▶ {l.ctrl.serial} ({l.facilityName})
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 10.5,
+                        fontWeight: '800',
+                        color: isErr ? '#DC2626' : '#15803D',
+                      }}
+                    >
+                      {isErr ? 'ISSUE ›' : 'OK ›'}
                     </Text>
                   </TouchableOpacity>
-                </View>
-              </View>
-            )}
-
-            <View style={{ gap: 6 }}>
-              {childControllers.length === 0 ? (
-                <Text style={styles.mutedSmall}>No controllers plugged into this gateway yet.</Text>
-              ) : (
-                childControllers.map((entry) => {
-                  const isAttn = entry.ctrl.status === 'ATTENTION';
-                  return (
-                    <TouchableOpacity
-                      key={entry.ctrl.id}
-                      style={{
-                        borderWidth: 1,
-                        borderColor: isAttn ? '#FCD34D' : '#E5E7EB',
-                        backgroundColor: isAttn ? '#FFFBEB' : '#F9FAFB',
-                        borderRadius: 10,
-                        padding: 10,
-                        flexDirection: 'row',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        gap: 8,
-                      }}
-                      onPress={() =>
-                        onInspectController(entry.farmId, entry.facilityId, entry.ctrl.id)
-                      }
-                    >
-                      <View style={{ flex: 1 }}>
-                        <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#111827' }}>
-                          {entry.ctrl.usbPort} · {entry.ctrl.label || entry.ctrl.model} (
-                          {entry.ctrl.serial})
-                        </Text>
-                        <Text style={styles.mutedSmall}>
-                          {entry.facilityName} · {entry.ctrl.sensors.length} Probes
-                        </Text>
-                      </View>
-                      <ChevronRight size={14} color="#4B5563" />
-                    </TouchableOpacity>
-                  );
-                })
-              )}
+                );
+              })}
             </View>
-          </View>
-        );
-      })}
+          );
+        })}
+      </View>
     </View>
   );
 };
@@ -335,6 +320,7 @@ export const DeviceHubView: React.FC<DeviceHubViewProps> = ({
 interface YieldTabViewProps {
   farms: FarmEstate[];
   batches: YieldBatchRecord[];
+  cropRecipes: CropRecipe[];
   showRecorder: boolean;
   onCloseRecorder: () => void;
   onAddBatch: (input: RecordHarvestInput) => { ok: true } | { ok: false; error: string };
@@ -343,17 +329,24 @@ interface YieldTabViewProps {
     updates: { crop: string; totalKg: number; areaSqM: number; gradeAPercent: number }
   ) => void;
   onDeleteBatch: (batchId: string) => void;
+  onApplyRecipe: (farmId: string, facilityId: string, recipe: CropRecipe) => void;
 }
 
 export const YieldTabView: React.FC<YieldTabViewProps> = ({
   farms,
   batches,
+  cropRecipes,
   showRecorder,
   onCloseRecorder,
   onAddBatch,
   onUpdateBatch,
   onDeleteBatch,
+  onApplyRecipe,
 }) => {
+  const [recipeTargetFacId, setRecipeTargetFacId] = useState(
+    farms[0]?.facilities[0]?.id || ''
+  );
+  const [appliedRecipeMsg, setAppliedRecipeMsg] = useState<string | null>(null);
   const [farmId, setFarmId] = useState(farms[0]?.id || '');
   const selectedFarm = farms.find((f) => f.id === farmId) || farms[0];
   const [facilityName, setFacilityName] = useState(
@@ -641,6 +634,89 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
           </View>
         );
       })}
+
+      {/* AI Crop Feeding Recipes (Synced with Historical Yield & Growth Stage) */}
+      <View style={styles.whiteCard}>
+        <View style={[styles.rowGap8, { marginBottom: 4 }]}>
+          <Sparkles size={16} color="#15803D" />
+          <Text style={{ fontSize: 14, fontWeight: '800', color: '#111827' }}>
+            AI Crop Feeding Recipes
+          </Text>
+        </View>
+        <Text style={[styles.mutedSmall, { marginBottom: 8 }]}>
+          Recommended EC / pH / VPD targets matched to historical yield density & growth stage:
+        </Text>
+
+        <Text style={styles.inputLabel}>Apply Target to Facility ({selectedFarm.name})</Text>
+        <View style={[styles.presetRow, { marginBottom: 10 }]}>
+          {selectedFarm.facilities.slice(0, 4).map((fac) => {
+            const active = fac.id === (recipeTargetFacId || selectedFarm.facilities[0]?.id);
+            return (
+              <TouchableOpacity
+                key={fac.id}
+                style={[styles.presetBtn, active && styles.presetBtnActive]}
+                onPress={() => setRecipeTargetFacId(fac.id)}
+              >
+                <Text style={[styles.presetText, active && styles.presetTextActive]}>
+                  {fac.name.split('·')[0].trim()}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        {appliedRecipeMsg && (
+          <Text style={[styles.successText, { marginBottom: 8 }]}>{appliedRecipeMsg}</Text>
+        )}
+
+        <View style={{ gap: 8 }}>
+          {cropRecipes.map((rec) => (
+            <View
+              key={rec.id}
+              style={{
+                borderWidth: 1,
+                borderColor: '#E5E7EB',
+                backgroundColor: '#F8FAFC',
+                borderRadius: 10,
+                padding: 10,
+                gap: 4,
+              }}
+            >
+              <View style={styles.rowBetweenCenter}>
+                <Text style={{ fontSize: 13, fontWeight: '800', color: '#111827', flex: 1 }}>
+                  {rec.crop}
+                </Text>
+                <View style={[styles.pillBadge, { backgroundColor: '#DCFCE7' }]}>
+                  <Text style={[styles.pillBadgeText, { color: '#15803D' }]}>
+                    {rec.stage.toUpperCase()}
+                  </Text>
+                </View>
+              </View>
+              <Text style={styles.mutedSmall}>{rec.note}</Text>
+              <View style={[styles.rowBetweenCenter, { marginTop: 4 }]}>
+                <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#0F172A' }}>
+                  EC {rec.targetEc.toFixed(1)} · pH {rec.targetPh.toFixed(1)} · VPD {rec.targetVpd.toFixed(2)}
+                </Text>
+                <TouchableOpacity
+                  style={styles.smallPulseBtn}
+                  onPress={() => {
+                    const targetFac =
+                      selectedFarm.facilities.find((f) => f.id === recipeTargetFacId) ||
+                      selectedFarm.facilities[0];
+                    if (!targetFac) return;
+                    onApplyRecipe(selectedFarm.id, targetFac.id, rec);
+                    setAppliedRecipeMsg(
+                      `Applied ${rec.stage} recipe (${rec.targetEc.toFixed(1)} mS / pH ${rec.targetPh.toFixed(1)}) to ${targetFac.name.split('·')[0].trim()}`
+                    );
+                  }}
+                >
+                  <Text style={styles.smallPulseBtnText}>Apply Recipe</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ))}
+        </View>
+      </View>
     </View>
   );
 };
@@ -650,6 +726,7 @@ interface AlarmsViewProps {
   farms: FarmEstate[];
   activeAlarms: AlarmEvent[];
   thresholdBreaches: DerivedThresholdBreach[];
+  historicalAlarms: HistoricalAlarmRecord[];
   onAcknowledgeAlarm: (alarmId: string) => Promise<void>;
   onInspectController: (farmId: string, facilityId: string, controllerId: string) => void;
   onUpdateControllerSettings: (
@@ -664,10 +741,22 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
   farms,
   activeAlarms,
   thresholdBreaches,
+  historicalAlarms,
   onAcknowledgeAlarm,
   onInspectController,
   onUpdateControllerSettings,
 }) => {
+  const [alarmSubTab, setAlarmSubTab] = useState<'active' | 'history'>('active');
+  const [timeframeFilter, setTimeframeFilter] = useState<'24H' | '7D'>('24H');
+
+  const filteredHistory = historicalAlarms.filter((h) =>
+    timeframeFilter === '24H' ? h.timeframe === '24H' : true
+  );
+  const activeCount = activeAlarms.length + thresholdBreaches.length;
+  const totalEventsCount = filteredHistory.length + (timeframeFilter === '24H' ? activeCount : activeCount);
+  const criticalCount =
+    filteredHistory.filter((h) => h.severity === 'CRITICAL').length + thresholdBreaches.length;
+  const resolvedCount = filteredHistory.filter((h) => h.resolution !== 'LOCKOUT').length;
   const flatControllers: {
     farmId: string;
     facilityId: string;
@@ -730,7 +819,95 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
         </View>
       </View>
 
-      {/* Active Threshold Breaches */}
+      {/* 24H / 7D Filter + Dynamic Stat Cards */}
+      <View style={styles.actionPairRow}>
+        {(['24H', '7D'] as const).map((tf) => (
+          <TouchableOpacity
+            key={tf}
+            style={[styles.presetBtn, timeframeFilter === tf && styles.presetBtnActive]}
+            onPress={() => setTimeframeFilter(tf)}
+          >
+            <Text style={[styles.presetText, timeframeFilter === tf && styles.presetTextActive]}>
+              {tf === '24H' ? 'Last 24 Hours' : 'Last 7 Days'}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      <View style={styles.kpiRow3}>
+        <View style={styles.kpiCard}>
+          <Text style={styles.kpiLabel}>{timeframeFilter} Events</Text>
+          <Text style={styles.kpiValue}>{totalEventsCount}</Text>
+        </View>
+        <View style={styles.kpiCard}>
+          <Text style={[styles.kpiLabel, { color: '#DC2626' }]}>Lockouts</Text>
+          <Text style={[styles.kpiValue, { color: '#DC2626' }]}>{criticalCount}</Text>
+        </View>
+        <View style={styles.kpiCard}>
+          <Text style={[styles.kpiLabel, { color: '#15803D' }]}>Resolved</Text>
+          <Text style={[styles.kpiValue, { color: '#15803D' }]}>{resolvedCount}</Text>
+        </View>
+      </View>
+
+      {/* Active & Limits vs Historical Record Sub-Tabs */}
+      <View style={styles.actionPairRow}>
+        <TouchableOpacity
+          style={[styles.presetBtn, alarmSubTab === 'active' && styles.presetBtnActive]}
+          onPress={() => setAlarmSubTab('active')}
+        >
+          <Text style={[styles.presetText, alarmSubTab === 'active' && styles.presetTextActive]}>
+            Active & Limits ({activeCount})
+          </Text>
+        </TouchableOpacity>
+        <TouchableOpacity
+          style={[styles.presetBtn, alarmSubTab === 'history' && styles.presetBtnActive]}
+          onPress={() => setAlarmSubTab('history')}
+        >
+          <Text style={[styles.presetText, alarmSubTab === 'history' && styles.presetTextActive]}>
+            Historical Record ({filteredHistory.length})
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {alarmSubTab === 'history' ? (
+        <View style={{ gap: 10 }}>
+          {filteredHistory.map((item) => (
+            <View key={item.id} style={styles.whiteCard}>
+              <View style={styles.rowBetweenCenter}>
+                <View
+                  style={[
+                    styles.pillBadge,
+                    {
+                      backgroundColor:
+                        item.resolution === 'LOCKOUT' ? '#FEE2E2' : '#DCFCE7',
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.pillBadgeText,
+                      {
+                        color: item.resolution === 'LOCKOUT' ? '#DC2626' : '#15803D',
+                      },
+                    ]}
+                  >
+                    {item.resolution}
+                  </Text>
+                </View>
+                <Text style={styles.mutedSmall}>{item.timestamp}</Text>
+              </View>
+              <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#111827', marginTop: 6 }}>
+                {item.controllerSerial} · {item.reason}
+              </Text>
+              <Text style={[styles.mutedSmall, { marginTop: 2 }]}>
+                {item.farmName} · {item.facilityName} · Duration: {item.duration}
+              </Text>
+            </View>
+          ))}
+        </View>
+      ) : (
+        <>
+          {/* Active Threshold Breaches */}
       {thresholdBreaches.map((breach) => (
         <TouchableOpacity
           key={`${breach.controllerId}-breach`}
@@ -978,6 +1155,8 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
             </TouchableOpacity>
           </View>
         </View>
+      )}
+        </>
       )}
     </View>
   );

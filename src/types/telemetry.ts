@@ -1,5 +1,5 @@
 export type ScreenTab =
-  | 'device'
+  | 'trends'
   | 'yield'
   | 'farms'
   | 'alarms'
@@ -178,4 +178,46 @@ export interface ZoneSetpoint {
   zone_id: string;
   target_ec: number;
   target_ph: number;
+}
+
+export interface SiteTask {
+  id: string;
+  farmId: string;
+  facilityId: string;
+  title: string;
+  category: 'Calibration' | 'Refill' | 'Filter' | 'Inspection';
+  dueLabel: string;
+  completed: boolean;
+}
+
+export interface GatewayLogEntry {
+  id: string;
+  intelliLinkId: string;
+  timestamp: string;
+  level: 'OK' | 'WARN' | 'ERROR';
+  message: string;
+}
+
+export interface CropRecipe {
+  id: string;
+  crop: string;
+  stage: 'Seedling' | 'Veg' | 'Bloom' | 'Peak';
+  targetEc: number;
+  targetPh: number;
+  targetVpd: number;
+  historicalDensity: number;
+  note: string;
+}
+
+export interface HistoricalAlarmRecord {
+  id: string;
+  severity: 'WARNING' | 'CRITICAL';
+  timeframe: '24H' | '7D';
+  timestamp: string;
+  farmName: string;
+  facilityName: string;
+  controllerSerial: string;
+  reason: string;
+  duration: string;
+  resolution: 'AUTO-CLEARED' | 'ACKNOWLEDGED' | 'LOCKOUT';
 }

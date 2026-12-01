@@ -12,9 +12,9 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
+  Activity,
   ArrowLeft,
   Bell,
-  Cpu,
   Droplet,
   Layers,
   Lock,
@@ -37,8 +37,8 @@ import {
 } from '../components/HierarchyScreens';
 import {
   AlarmsView,
-  DeviceHubView,
   ProfileView,
+  TrendsHubView,
   YieldTabView,
 } from '../components/TabScreens';
 import type {
@@ -59,6 +59,10 @@ export const AutogrowMobileApp: React.FC = () => {
     farms,
     gateways,
     yieldBatches,
+    siteTasks,
+    gatewayLogs,
+    historicalAlarms,
+    cropRecipes,
     operatorProfile,
     attentionCount,
     thresholdBreaches,
@@ -79,13 +83,14 @@ export const AutogrowMobileApp: React.FC = () => {
     linkControllerToFacility,
     renameController,
     deleteController,
-    addGateway,
-    renameGateway,
-    deleteGateway,
     updateControllerSettings,
     addYieldBatch,
     updateYieldBatch,
     deleteYieldBatch,
+    toggleSiteTask,
+    addSiteTask,
+    rescanGateway,
+    applyRecipeToFacility,
     updateOperatorProfile,
     metrics,
     actuators,
@@ -100,9 +105,9 @@ export const AutogrowMobileApp: React.FC = () => {
     acknowledgeAlarm,
   } = useMobileTelemetry();
 
-  const ROOT_TABS: readonly ScreenTab[] = ['device', 'yield', 'farms', 'alarms', 'profile'];
+  const ROOT_TABS: readonly ScreenTab[] = ['trends', 'yield', 'farms', 'alarms', 'profile'];
   const SCREEN_LABELS: Record<ScreenTab, string> = {
-    device: 'Device',
+    trends: 'Trends',
     yield: 'Yield',
     farms: 'Farms',
     alarms: 'Alarms',
@@ -124,7 +129,6 @@ export const AutogrowMobileApp: React.FC = () => {
   const [activeScreen, setActiveScreen] = useState<ScreenTab>('farms');
   const [navHistory, setNavHistory] = useState<ScreenTab[]>([]);
   const [showAddFacilityForm, setShowAddFacilityForm] = useState(false);
-  const [showAddGatewayForm, setShowAddGatewayForm] = useState(false);
   const [showAddHarvestForm, setShowAddHarvestForm] = useState(false);
   const [dosingMode, setDosingMode] = useState<DosingMode>('Auto');
   const [selectedStage, setSelectedStage] = useState<string>('Bloom');
@@ -174,7 +178,6 @@ export const AutogrowMobileApp: React.FC = () => {
 
   useEffect(() => {
     setShowAddFacilityForm(false);
-    setShowAddGatewayForm(false);
     setShowAddHarvestForm(false);
     scrollRef.current?.scrollTo({ y: 0, animated: false });
   }, [activeScreen]);
@@ -345,18 +348,6 @@ export const AutogrowMobileApp: React.FC = () => {
           label: 'Scan QR / Link Controller',
           onPress: () => navigateTo('link_controller'),
         };
-      case 'device':
-        return {
-          open: showAddGatewayForm,
-          label: showAddGatewayForm ? 'Close Add Gateway Form' : 'Add IntelliLink Gateway',
-          onPress: () => {
-            setShowAddGatewayForm((v) => {
-              const next = !v;
-              if (next) scrollRef.current?.scrollTo({ y: 0, animated: true });
-              return next;
-            });
-          },
-        };
       case 'yield':
         return {
           open: showAddHarvestForm,
@@ -395,33 +386,31 @@ export const AutogrowMobileApp: React.FC = () => {
           style={styles.scrollBody}
           contentContainerStyle={scrollPaddingStyle}
         >
-          {/* ================= TAB 1: DEVICE (INTELLILINK GATEWAY CRUD) ================= */}
-          {activeScreen === 'device' && (
-            <DeviceHubView
+          {/* ================= TAB 1: TRENDS & INTELLILINK SCHEMATIC ================= */}
+          {activeScreen === 'trends' && (
+            <TrendsHubView
               farms={farms}
               gateways={gateways}
-              showAddGw={showAddGatewayForm}
-              onCloseAddGw={() => setShowAddGatewayForm(false)}
-              onInspectController={(farmId, facilityId, controllerId) => {
-                selectControllerByLocation(farmId, facilityId, controllerId);
-                navigateTo('controller_detail');
+              onInspectFacility={(farmId, facilityId) => {
+                selectFarm(farmId);
+                selectFacility(facilityId);
+                navigateTo('controllers');
               }}
-              onAddGateway={addGateway}
-              onRenameGateway={renameGateway}
-              onDeleteGateway={deleteGateway}
             />
           )}
 
-          {/* ================= TAB 2: YIELD CALCULATOR & LOG CRUD ================= */}
+          {/* ================= TAB 2: YIELD CALCULATOR, LOG CRUD & AI RECIPES ================= */}
           {activeScreen === 'yield' && (
             <YieldTabView
               farms={farms}
               batches={yieldBatches}
+              cropRecipes={cropRecipes}
               showRecorder={showAddHarvestForm}
               onCloseRecorder={() => setShowAddHarvestForm(false)}
               onAddBatch={addYieldBatch}
               onUpdateBatch={updateYieldBatch}
               onDeleteBatch={deleteYieldBatch}
+              onApplyRecipe={applyRecipeToFacility}
             />
           )}
 
@@ -474,16 +463,22 @@ export const AutogrowMobileApp: React.FC = () => {
             />
           )}
 
-          {/* ================= CONTROLLERS CRUD & QR LINK ================= */}
+          {/* ================= CONTROLLERS, INTELLILINK LOGS & FACILITY TASKS ================= */}
           {activeScreen === 'controllers' && (
             <ControllersListView
               farm={selectedFarm}
               facility={selectedFacility}
               selectedControllerId={selectedController.id}
+              gateways={gateways}
+              gatewayLogs={gatewayLogs}
+              siteTasks={siteTasks}
               onSelectController={(controllerId) => {
                 selectController(controllerId);
                 navigateTo('controller_detail');
               }}
+              onToggleTask={toggleSiteTask}
+              onAddTask={addSiteTask}
+              onRescanGateway={rescanGateway}
               onRenameController={renameController}
               onDeleteController={deleteController}
             />
@@ -982,12 +977,13 @@ export const AutogrowMobileApp: React.FC = () => {
             </View>
           )}
 
-          {/* ================= TAB 4: ALARMS & THRESHOLD SETUP ================= */}
+          {/* ================= TAB 4: ALARMS (ACTIVE, HISTORY & 24H/7D FILTER) ================= */}
           {activeScreen === 'alarms' && (
             <AlarmsView
               farms={farms}
               activeAlarms={activeAlarms}
               thresholdBreaches={thresholdBreaches}
+              historicalAlarms={historicalAlarms}
               onAcknowledgeAlarm={acknowledgeAlarm}
               onInspectController={(farmId, facilityId, controllerId) => {
                 selectControllerByLocation(farmId, facilityId, controllerId);
@@ -1046,11 +1042,11 @@ export const AutogrowMobileApp: React.FC = () => {
           </View>
         )}
 
-        {/* Bottom 5-Tab Navigation Bar: Device | Yield | Farms | Alarms | Profile */}
+        {/* Bottom 5-Tab Navigation Bar: Trends | Yield | Farms | Alarms | Profile */}
         <View style={styles.bottomTabBar}>
           {(
             [
-              { id: 'device', label: 'Device', Icon: Cpu, match: ['device'] },
+              { id: 'trends', label: 'Trends', Icon: Activity, match: ['trends'] },
               { id: 'yield', label: 'Yield', Icon: TrendingUp, match: ['yield'] },
               {
                 id: 'farms',
