@@ -19,6 +19,7 @@ import {
   Layers,
   Lock,
   Plus,
+  QrCode,
   ShieldCheck,
   Sliders,
   Thermometer,
@@ -476,6 +477,7 @@ export const AutogrowMobileApp: React.FC = () => {
                 selectController(controllerId);
                 navigateTo('controller_detail');
               }}
+              onOpenLinkController={() => navigateTo('link_controller')}
               onToggleTask={toggleSiteTask}
               onAddTask={addSiteTask}
               onRescanGateway={rescanGateway}
@@ -997,6 +999,7 @@ export const AutogrowMobileApp: React.FC = () => {
           {activeScreen === 'profile' && (
             <ProfileView
               operatorProfile={operatorProfile}
+              cropRecipes={cropRecipes}
               endpointUrl={endpointUrl}
               hasToken={hasToken}
               connectionMode={connectionMode}
@@ -1034,6 +1037,8 @@ export const AutogrowMobileApp: React.FC = () => {
               >
                 {fabAddConfig.open ? (
                   <X size={21} color="#FFFFFF" />
+                ) : activeScreen === 'controllers' ? (
+                  <QrCode size={21} color="#FFFFFF" />
                 ) : (
                   <Plus size={22} color="#FFFFFF" />
                 )}

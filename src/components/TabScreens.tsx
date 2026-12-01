@@ -3,6 +3,8 @@ import { Platform, Text, TextInput, TouchableOpacity, View } from 'react-native'
 import {
   Activity,
   Bell,
+  BookOpen,
+  ChevronDown,
   ChevronRight,
   CircleCheck,
   Cpu,
@@ -36,7 +38,7 @@ import { TrendSparkChartSvg } from './graphics/NativeGraphics';
 import { calculateHarvestMetrics } from '../utils/qrParser';
 import { mobileStyles as styles } from '../styles/mobileStyles';
 
-/* ==================== TAB 1: TRENDS (EC / PH / VPD + INTELLILINK SCHEMATIC) ==================== */
+/* ==================== TAB 1: TRENDS (FARM DROPDOWN + 24H/7D SLIDE + SCHEMATIC) ==================== */
 interface TrendsHubViewProps {
   farms: FarmEstate[];
   gateways: IntelliLinkGateway[];
@@ -48,19 +50,13 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
   gateways,
   onInspectFacility,
 }) => {
-  const [scopeFarmId, setScopeFarmId] = useState<string>('ALL');
+  const [selectedFarmId, setSelectedFarmId] = useState<string>(farms[0]?.id || '');
+  const [farmMenuOpen, setFarmMenuOpen] = useState(false);
   const [timeframe, setTimeframe] = useState<'24H' | '7D'>('24H');
 
-  const scopedFarms =
-    scopeFarmId === 'ALL' ? farms : farms.filter((f) => f.id === scopeFarmId);
+  const activeFarm = farms.find((f) => f.id === selectedFarmId) || farms[0];
 
-  const growingFacs: FacilityNode[] = [];
-  scopedFarms.forEach((f) =>
-    f.facilities.forEach((fac) => {
-      if (fac.metrics.ec > 0) growingFacs.push(fac);
-    })
-  );
-
+  const growingFacs = activeFarm.facilities.filter((fac) => fac.metrics.ec > 0);
   const avgEc =
     growingFacs.length > 0
       ? growingFacs.reduce((s, fac) => s + fac.metrics.ec, 0) / growingFacs.length
@@ -90,10 +86,7 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
   const timeLabels =
     timeframe === '24H' ? ['00:00', '08:00', '16:00', 'Now'] : ['7d', '5d', '2d', 'Today'];
 
-  const scopedGateways =
-    scopeFarmId === 'ALL'
-      ? gateways
-      : gateways.filter((g) => g.farmId === scopeFarmId);
+  const farmGateways = gateways.filter((g) => g.farmId === activeFarm.id);
 
   return (
     <View style={styles.screenGap}>
@@ -101,55 +94,117 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
         <View style={{ flex: 1 }}>
           <Text style={styles.sectionHeading}>Trends & Link Health</Text>
           <Text style={styles.mutedSmall}>
-            Core Stability (EC · pH · VPD) & IntelliLink Schematic
+            Farm-Specific EC · pH · VPD & IntelliLink Schematic
           </Text>
         </View>
-        <View style={[styles.pillBadge, { backgroundColor: '#DCFCE7' }]}>
-          <Text style={[styles.pillBadgeText, { color: '#15803D' }]}>
-            {timeframe} VIEW
-          </Text>
+        {/* Compact Slide Switch: 24H | 7D */}
+        <View
+          style={{
+            flexDirection: 'row',
+            backgroundColor: '#E5E7EB',
+            borderRadius: 999,
+            padding: 3,
+          }}
+        >
+          {(['24H', '7D'] as const).map((tf) => {
+            const active = timeframe === tf;
+            return (
+              <TouchableOpacity
+                key={tf}
+                onPress={() => setTimeframe(tf)}
+                style={{
+                  paddingHorizontal: 11,
+                  paddingVertical: 5,
+                  borderRadius: 999,
+                  backgroundColor: active ? '#0F172A' : 'transparent',
+                }}
+              >
+                <Text
+                  style={{
+                    fontSize: 11,
+                    fontWeight: '800',
+                    color: active ? '#FFFFFF' : '#4B5563',
+                  }}
+                >
+                  {tf}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
         </View>
       </View>
 
-      {/* Farm Scope & 24H / 7D Toggle */}
+      {/* Farm Dropdown Selector (scales cleanly to any number of farms) */}
       <View style={styles.whiteCard}>
-        <View style={[styles.presetRow, { marginBottom: 8 }]}>
-          <TouchableOpacity
-            style={[styles.presetBtn, scopeFarmId === 'ALL' && styles.presetBtnActive]}
-            onPress={() => setScopeFarmId('ALL')}
+        <Text style={styles.inputLabel}>Selected Farm</Text>
+        <TouchableOpacity
+          onPress={() => setFarmMenuOpen((v) => !v)}
+          style={{
+            flexDirection: 'row',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            borderWidth: 1,
+            borderColor: '#CBD5E1',
+            borderRadius: 10,
+            paddingHorizontal: 12,
+            paddingVertical: 10,
+            backgroundColor: '#F8FAFC',
+          }}
+        >
+          <Text style={{ fontSize: 13, fontWeight: '800', color: '#111827', flex: 1 }}>
+            {activeFarm.name}
+          </Text>
+          <ChevronDown size={16} color="#4B5563" />
+        </TouchableOpacity>
+        {farmMenuOpen && (
+          <View
+            style={{
+              marginTop: 6,
+              borderWidth: 1,
+              borderColor: '#E5E7EB',
+              borderRadius: 10,
+              backgroundColor: '#FFFFFF',
+              overflow: 'hidden',
+            }}
           >
-            <Text style={[styles.presetText, scopeFarmId === 'ALL' && styles.presetTextActive]}>
-              All Farms
-            </Text>
-          </TouchableOpacity>
-          {farms.map((f) => (
-            <TouchableOpacity
-              key={f.id}
-              style={[styles.presetBtn, scopeFarmId === f.id && styles.presetBtnActive]}
-              onPress={() => setScopeFarmId(f.id)}
-            >
-              <Text style={[styles.presetText, scopeFarmId === f.id && styles.presetTextActive]}>
-                {f.name.split(' ')[0]}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-        <View style={styles.actionPairRow}>
-          {(['24H', '7D'] as const).map((tf) => (
-            <TouchableOpacity
-              key={tf}
-              style={[styles.presetBtn, timeframe === tf && styles.presetBtnActive]}
-              onPress={() => setTimeframe(tf)}
-            >
-              <Text style={[styles.presetText, timeframe === tf && styles.presetTextActive]}>
-                {tf === '24H' ? 'Last 24 Hours' : 'Last 7 Days'}
-              </Text>
-            </TouchableOpacity>
-          ))}
-        </View>
+            {farms.map((f) => {
+              const isSel = f.id === activeFarm.id;
+              return (
+                <TouchableOpacity
+                  key={f.id}
+                  onPress={() => {
+                    setSelectedFarmId(f.id);
+                    setFarmMenuOpen(false);
+                  }}
+                  style={{
+                    paddingHorizontal: 12,
+                    paddingVertical: 9,
+                    backgroundColor: isSel ? '#F0FDF4' : '#FFFFFF',
+                    borderBottomWidth: 1,
+                    borderBottomColor: '#F3F4F6',
+                    flexDirection: 'row',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                  }}
+                >
+                  <Text
+                    style={{
+                      fontSize: 12.5,
+                      fontWeight: isSel ? '800' : '600',
+                      color: isSel ? '#15803D' : '#111827',
+                    }}
+                  >
+                    {f.name}
+                  </Text>
+                  <Text style={styles.mutedSmall}>{f.location}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
       </View>
 
-      {/* 3 Essential Charts */}
+      {/* 3 Essential Farm-Specific Charts */}
       <View style={styles.whiteCard}>
         <View style={styles.rowBetweenCenter}>
           <Text style={{ fontSize: 13, fontWeight: '800', color: '#111827' }}>
@@ -159,7 +214,9 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
             {avgEc.toFixed(2)} mS/cm
           </Text>
         </View>
-        <Text style={styles.mutedSmall}>Safe Target Band: 1.4 – 2.6 mS</Text>
+        <Text style={styles.mutedSmall}>
+          {activeFarm.name} · Safe Target Band: 1.4 – 2.6 mS
+        </Text>
         <TrendSparkChartSvg
           values={ecSeries}
           safeMin={1.4}
@@ -210,7 +267,7 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
         />
       </View>
 
-      {/* IntelliLink Connection Schematic */}
+      {/* IntelliLink Connection Schematic for Selected Farm */}
       <View style={styles.whiteCard}>
         <View style={[styles.rowGap8, { marginBottom: 6 }]}>
           <Activity size={16} color="#15803D" />
@@ -219,24 +276,21 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
           </Text>
         </View>
         <Text style={[styles.mutedSmall, { marginBottom: 10 }]}>
-          Live path from Cloud → Raspberry Pi Gateway → Physical Controllers
+          Live path from Cloud → Raspberry Pi Gateway → {activeFarm.name}
         </Text>
 
-        {scopedGateways.map((gw) => {
-          const farmObj = farms.find((f) => f.id === gw.farmId);
+        {farmGateways.map((gw) => {
           const links: {
             facilityId: string;
             facilityName: string;
             ctrl: FacilityNode['controllers'][number];
           }[] = [];
-          farms.forEach((f) =>
-            f.facilities.forEach((fac) =>
-              fac.controllers.forEach((c) => {
-                if (c.intelliLinkId === gw.id) {
-                  links.push({ facilityId: fac.id, facilityName: fac.name, ctrl: c });
-                }
-              })
-            )
+          activeFarm.facilities.forEach((fac) =>
+            fac.controllers.forEach((c) => {
+              if (c.intelliLinkId === gw.id) {
+                links.push({ facilityId: fac.id, facilityName: fac.name, ctrl: c });
+              }
+            })
           );
           const hasIssue =
             gw.status === 'OFFLINE' || links.some((l) => l.ctrl.status === 'ATTENTION');
@@ -256,7 +310,7 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
             >
               <View style={styles.rowBetweenCenter}>
                 <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#111827' }}>
-                  Cloud ──TLS──▶ {gw.id} ({farmObj?.name.split(' ')[0] || 'Site'})
+                  Cloud ──TLS──▶ {gw.id} ({gw.ipAddress})
                 </Text>
                 <View
                   style={[
@@ -280,9 +334,7 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
                 return (
                   <TouchableOpacity
                     key={l.ctrl.id}
-                    onPress={() =>
-                      onInspectFacility(farmObj?.id || farms[0].id, l.facilityId)
-                    }
+                    onPress={() => onInspectFacility(activeFarm.id, l.facilityId)}
                     style={{
                       flexDirection: 'row',
                       justifyContent: 'space-between',
@@ -348,7 +400,36 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
   );
   const [appliedRecipeMsg, setAppliedRecipeMsg] = useState<string | null>(null);
   const [farmId, setFarmId] = useState(farms[0]?.id || '');
+  const [yieldFarmMenuOpen, setYieldFarmMenuOpen] = useState(false);
+  const [yieldCropFilter, setYieldCropFilter] = useState<string>('ALL');
+  const [yieldCropMenuOpen, setYieldCropMenuOpen] = useState(false);
+  const [yieldPeriod, setYieldPeriod] = useState<'Month' | 'Quarter' | 'Year'>('Month');
+
   const selectedFarm = farms.find((f) => f.id === farmId) || farms[0];
+  const farmCropOptions = Array.from(
+    new Set([
+      ...selectedFarm.facilities.map((fac) => fac.crop).filter(Boolean),
+      ...batches.filter((b) => b.farmId === selectedFarm.id).map((b) => b.crop),
+    ])
+  );
+  const filteredBatches = batches.filter((b) => {
+    if (b.farmId !== selectedFarm.id) return false;
+    if (yieldCropFilter === 'ALL') return true;
+    return b.crop.toLowerCase().includes(yieldCropFilter.toLowerCase().split(' ')[0]);
+  });
+  const matchingRecipes = cropRecipes.filter((rec) => {
+    const firstWord = rec.crop.toLowerCase().split(' ')[0];
+    if (yieldCropFilter !== 'ALL') {
+      return (
+        rec.crop.toLowerCase().includes(yieldCropFilter.toLowerCase().split(' ')[0]) ||
+        yieldCropFilter.toLowerCase().includes(firstWord)
+      );
+    }
+    const farmText = `${selectedFarm.crop} ${selectedFarm.facilities.map((f) => f.crop).join(' ')}`.toLowerCase();
+    return farmText.includes(firstWord) || rec.crop.toLowerCase().split(' ').some((w) => w.length > 4 && farmText.includes(w));
+  });
+  const visibleRecipes = matchingRecipes.length > 0 ? matchingRecipes : cropRecipes.slice(0, 1);
+
   const [facilityName, setFacilityName] = useState(
     selectedFarm?.facilities[0]?.name || 'Venlo Bay 01'
   );
@@ -373,13 +454,27 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
     gradeAKg: parseFloat(gradeAKgInput) || 0,
   });
 
-  const totalKgAll = batches.reduce((sum, b) => sum + b.totalKg, 0);
-  const meanDensity = (
-    batches.reduce((sum, b) => sum + b.yieldDensity, 0) / Math.max(1, batches.length)
-  ).toFixed(1);
+  const displayBatches = filteredBatches.length > 0 ? filteredBatches : batches.filter((b) => b.farmId === selectedFarm.id);
+  const totalKgAll = displayBatches.reduce((sum, b) => sum + b.totalKg, 0);
+  const meanDensityNum =
+    displayBatches.reduce((sum, b) => sum + b.yieldDensity, 0) / Math.max(1, displayBatches.length);
+  const meanDensity = meanDensityNum.toFixed(1);
   const avgGradeA = (
-    batches.reduce((sum, b) => sum + b.gradeAPercent, 0) / Math.max(1, batches.length)
+    displayBatches.reduce((sum, b) => sum + b.gradeAPercent, 0) / Math.max(1, displayBatches.length)
   ).toFixed(1);
+
+  const yieldTrendValues =
+    yieldPeriod === 'Month'
+      ? [meanDensityNum * 0.84, meanDensityNum * 0.9, meanDensityNum * 0.95, meanDensityNum * 0.98, meanDensityNum]
+      : yieldPeriod === 'Quarter'
+        ? [meanDensityNum * 0.78, meanDensityNum * 0.88, meanDensityNum * 0.94, meanDensityNum]
+        : [meanDensityNum * 0.72, meanDensityNum * 0.86, meanDensityNum];
+  const yieldTrendLabels =
+    yieldPeriod === 'Month'
+      ? ['M1', 'M2', 'M3', 'M4', 'Now']
+      : yieldPeriod === 'Quarter'
+        ? ['Q1', 'Q2', 'Q3', 'Q4']
+        : ['2024', '2025', '2026'];
 
   const handleSaveBatch = () => {
     setErrMsg(null);
@@ -405,17 +500,155 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
   return (
     <View style={styles.screenGap}>
       <View style={styles.rowBetweenCenter}>
-        <View>
+        <View style={{ flex: 1 }}>
           <Text style={styles.sectionHeading}>Farm Yield & Calculator</Text>
           <Text style={styles.mutedSmall}>
-            Record Harvest Weight ÷ Grow Area (kg/m²) & Grade A %
+            Output Trend (Month / Quarter / Year) & Farm Recipes
           </Text>
         </View>
         <View style={[styles.pillBadge, { backgroundColor: '#DCFCE7' }]}>
           <Text style={[styles.pillBadgeText, { color: '#15803D' }]}>
-            {batches.length} BATCHES
+            {displayBatches.length} BATCHES
           </Text>
         </View>
+      </View>
+
+      {/* Farm & Product Filters + Period Slide Toggle */}
+      <View style={styles.whiteCard}>
+        <View style={styles.grid2}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.inputLabel}>Farm</Text>
+            <TouchableOpacity
+              onPress={() => {
+                setYieldFarmMenuOpen((v) => !v);
+                setYieldCropMenuOpen(false);
+              }}
+              style={{
+                flexDirection: 'row',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                borderWidth: 1,
+                borderColor: '#CBD5E1',
+                borderRadius: 8,
+                paddingHorizontal: 10,
+                paddingVertical: 8,
+                backgroundColor: '#F8FAFC',
+              }}
+            >
+              <Text style={{ fontSize: 12, fontWeight: '700', color: '#111827', flex: 1 }} numberOfLines={1}>
+                {selectedFarm.name.split(' ')[0]}
+              </Text>
+              <ChevronDown size={14} color="#4B5563" />
+            </TouchableOpacity>
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.inputLabel}>Product / Crop</Text>
+            <TouchableOpacity
+              onPress={() => {
+                setYieldCropMenuOpen((v) => !v);
+                setYieldFarmMenuOpen(false);
+              }}
+              style={{
+                flexDirection: 'row',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                borderWidth: 1,
+                borderColor: '#CBD5E1',
+                borderRadius: 8,
+                paddingHorizontal: 10,
+                paddingVertical: 8,
+                backgroundColor: '#F8FAFC',
+              }}
+            >
+              <Text style={{ fontSize: 12, fontWeight: '700', color: '#111827', flex: 1 }} numberOfLines={1}>
+                {yieldCropFilter === 'ALL' ? 'All Crops' : yieldCropFilter}
+              </Text>
+              <ChevronDown size={14} color="#4B5563" />
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {yieldFarmMenuOpen && (
+          <View style={{ marginTop: 6, borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 8, overflow: 'hidden' }}>
+            {farms.map((f) => (
+              <TouchableOpacity
+                key={f.id}
+                onPress={() => {
+                  setFarmId(f.id);
+                  setYieldCropFilter('ALL');
+                  if (f.facilities[0]) setFacilityName(f.facilities[0].name);
+                  setYieldFarmMenuOpen(false);
+                }}
+                style={{ paddingHorizontal: 10, paddingVertical: 8, backgroundColor: f.id === selectedFarm.id ? '#F0FDF4' : '#FFFFFF', borderBottomWidth: 1, borderBottomColor: '#F3F4F6' }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '700', color: '#111827' }}>{f.name}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+
+        {yieldCropMenuOpen && (
+          <View style={{ marginTop: 6, borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 8, overflow: 'hidden' }}>
+            <TouchableOpacity
+              onPress={() => {
+                setYieldCropFilter('ALL');
+                setYieldCropMenuOpen(false);
+              }}
+              style={{ paddingHorizontal: 10, paddingVertical: 8, backgroundColor: yieldCropFilter === 'ALL' ? '#F0FDF4' : '#FFFFFF', borderBottomWidth: 1, borderBottomColor: '#F3F4F6' }}
+            >
+              <Text style={{ fontSize: 12, fontWeight: '700', color: '#111827' }}>All Farm Crops</Text>
+            </TouchableOpacity>
+            {farmCropOptions.map((cOpt) => (
+              <TouchableOpacity
+                key={cOpt}
+                onPress={() => {
+                  setYieldCropFilter(cOpt);
+                  setYieldCropMenuOpen(false);
+                }}
+                style={{ paddingHorizontal: 10, paddingVertical: 8, backgroundColor: yieldCropFilter === cOpt ? '#F0FDF4' : '#FFFFFF', borderBottomWidth: 1, borderBottomColor: '#F3F4F6' }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '700', color: '#111827' }}>{cOpt}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        )}
+
+        <View style={[styles.actionPairRow, { marginTop: 10 }]}>
+          {(['Month', 'Quarter', 'Year'] as const).map((p) => (
+            <TouchableOpacity
+              key={p}
+              style={[styles.presetBtn, yieldPeriod === p && styles.presetBtnActive]}
+              onPress={() => setYieldPeriod(p)}
+            >
+              <Text style={[styles.presetText, yieldPeriod === p && styles.presetTextActive]}>
+                {p}
+              </Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+      </View>
+
+      {/* Yield Output Trend Chart */}
+      <View style={styles.whiteCard}>
+        <View style={styles.rowBetweenCenter}>
+          <Text style={{ fontSize: 13, fontWeight: '800', color: '#111827' }}>
+            Yield Output Trend ({yieldPeriod})
+          </Text>
+          <Text style={{ fontSize: 13.5, fontWeight: '900', color: '#15803D' }}>
+            {meanDensity} kg/m²
+          </Text>
+        </View>
+        <Text style={styles.mutedSmall}>
+          {selectedFarm.name} · {yieldCropFilter === 'ALL' ? 'All Products' : yieldCropFilter}
+        </Text>
+        <TrendSparkChartSvg
+          values={yieldTrendValues}
+          safeMin={Math.max(10, meanDensityNum * 0.8)}
+          safeMax={Math.max(20, meanDensityNum * 1.1)}
+          strokeColor="#15803D"
+          bandColor="#BBF7D0"
+          labels={yieldTrendLabels}
+        />
       </View>
 
       {showRecorder && (
@@ -554,7 +787,7 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
         </View>
       </View>
 
-      {batches.map((b) => {
+      {displayBatches.map((b) => {
         const farmName = farms.find((f) => f.id === b.farmId)?.name || 'Farm Estate';
         const isEditing = editingId === b.id;
         return (
@@ -644,7 +877,7 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
           </Text>
         </View>
         <Text style={[styles.mutedSmall, { marginBottom: 8 }]}>
-          Recommended EC / pH / VPD targets matched to historical yield density & growth stage:
+          Showing recipes for {selectedFarm.name} ({yieldCropFilter === 'ALL' ? selectedFarm.crop : yieldCropFilter}). Browse other crops in Profile → Recipe Manual.
         </Text>
 
         <Text style={styles.inputLabel}>Apply Target to Facility ({selectedFarm.name})</Text>
@@ -670,7 +903,7 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
         )}
 
         <View style={{ gap: 8 }}>
-          {cropRecipes.map((rec) => (
+          {visibleRecipes.map((rec) => (
             <View
               key={rec.id}
               style={{
@@ -1165,6 +1398,7 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
 /* ==================== TAB 5: REAL GROWER PROFILE + COLLAPSED TECHNICIAN LINK ==================== */
 interface ProfileViewProps {
   operatorProfile: OperatorProfile;
+  cropRecipes: CropRecipe[];
   endpointUrl: string;
   hasToken: boolean;
   connectionMode: ConnectionMode;
@@ -1180,6 +1414,7 @@ interface ProfileViewProps {
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
   operatorProfile,
+  cropRecipes,
   endpointUrl,
   hasToken,
   connectionMode,
@@ -1187,6 +1422,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onConfigureConnection,
   onResetCredentials,
 }) => {
+  const [showRecipeManual, setShowRecipeManual] = useState(false);
   const [fullName, setFullName] = useState(operatorProfile.fullName);
   const [email, setEmail] = useState(operatorProfile.email);
   const [organization, setOrganization] = useState(operatorProfile.organization);
@@ -1379,6 +1615,57 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         >
           <Text style={styles.primaryDarkBtnText}>Save Profile & Preferences</Text>
         </TouchableOpacity>
+      </View>
+
+      {/* Recipe Manual (Full Crop Feeding Reference Library) */}
+      <View style={styles.whiteCard}>
+        <TouchableOpacity
+          style={styles.rowBetweenCenter}
+          onPress={() => setShowRecipeManual((v) => !v)}
+        >
+          <View style={styles.rowGap8}>
+            <BookOpen size={16} color="#15803D" />
+            <Text style={{ fontSize: 13, fontWeight: '800', color: '#111827' }}>
+              Recipe Manual (All Crop Libraries)
+            </Text>
+          </View>
+          <Text style={{ fontSize: 11, fontWeight: '700', color: '#15803D' }}>
+            {showRecipeManual ? 'Hide' : 'Open'}
+          </Text>
+        </TouchableOpacity>
+        <Text style={[styles.mutedSmall, { marginTop: 4 }]}>
+          Reference EC / pH / VPD recipes for all crops, including varieties not planted on your active farm.
+        </Text>
+        {showRecipeManual && (
+          <View style={{ marginTop: 10, gap: 8 }}>
+            {cropRecipes.map((rec) => (
+              <View
+                key={`manual-${rec.id}`}
+                style={{
+                  borderWidth: 1,
+                  borderColor: '#E5E7EB',
+                  backgroundColor: '#F8FAFC',
+                  borderRadius: 8,
+                  padding: 9,
+                  gap: 2,
+                }}
+              >
+                <View style={styles.rowBetweenCenter}>
+                  <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#111827', flex: 1 }}>
+                    {rec.crop}
+                  </Text>
+                  <Text style={{ fontSize: 10, fontWeight: '800', color: '#15803D' }}>
+                    {rec.stage.toUpperCase()}
+                  </Text>
+                </View>
+                <Text style={{ fontSize: 11, fontWeight: '700', color: '#0F172A' }}>
+                  EC {rec.targetEc.toFixed(1)} mS · pH {rec.targetPh.toFixed(1)} · VPD {rec.targetVpd.toFixed(2)} kPa
+                </Text>
+                <Text style={styles.mutedSmall}>{rec.note}</Text>
+              </View>
+            ))}
+          </View>
+        )}
       </View>
 
       {/* Expo Cloud CDN OTA Updater */}

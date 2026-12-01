@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Text, TextInput, TouchableOpacity, View } from 'react-native';
 import {
   CheckSquare,
+  ChevronDown,
   ChevronRight,
   Cpu,
   Pencil,
@@ -473,15 +474,24 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
                     {fac.name}
                   </Text>
                 </View>
-                <Text
-                  style={{
-                    fontSize: 12,
-                    fontWeight: '800',
-                    color: hasAttention ? '#D97706' : '#15803D',
-                  }}
-                >
-                  {fac.metrics.ec.toFixed(2)} mS
-                </Text>
+                <View style={styles.rowGap8}>
+                  {hasAttention && (
+                    <View style={[styles.pillBadge, { backgroundColor: '#FEF3C7' }]}>
+                      <Text style={[styles.pillBadgeText, { color: '#B45309' }]}>
+                        {fac.controllers.filter((c) => c.status === 'ATTENTION').length} ALERT
+                      </Text>
+                    </View>
+                  )}
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: '800',
+                      color: hasAttention ? '#D97706' : '#15803D',
+                    }}
+                  >
+                    {fac.metrics.ec.toFixed(2)} mS
+                  </Text>
+                </View>
               </View>
 
               <Text style={styles.mutedSmall}>
@@ -577,12 +587,14 @@ interface ControllersListViewProps {
   gatewayLogs: GatewayLogEntry[];
   siteTasks: SiteTask[];
   onSelectController: (controllerId: string) => void;
+  onOpenLinkController: () => void;
   onToggleTask: (taskId: string) => void;
   onAddTask: (
     farmId: string,
     facilityId: string,
     title: string,
-    category: SiteTask['category']
+    category: SiteTask['category'],
+    controllerSerial?: string
   ) => { ok: true } | { ok: false; error: string };
   onRescanGateway: (intelliLinkId: string) => void;
   onRenameController: (
@@ -606,35 +618,19 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
   gatewayLogs,
   siteTasks,
   onSelectController,
+  onOpenLinkController,
   onToggleTask,
   onAddTask,
   onRescanGateway,
   onRenameController,
   onDeleteController,
 }) => {
+  const [expandedCtrlId, setExpandedCtrlId] = useState<string | null>(null);
   const [editingCtrlId, setEditingCtrlId] = useState<string | null>(null);
   const [draftLabel, setDraftLabel] = useState('');
   const [ctrlErr, setCtrlErr] = useState<string | null>(null);
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [taskErr, setTaskErr] = useState<string | null>(null);
-
-  const primaryPiId =
-    facility.controllers[0]?.intelliLinkId ||
-    gateways.find((g) => g.farmId === farm.id)?.id ||
-    gateways[0]?.id ||
-    'IL-PI-01';
-  const pairedGateway =
-    gateways.find((g) => g.id === primaryPiId) ||
-    gateways.find((g) => g.farmId === farm.id) ||
-    gateways[0];
-  const facilityLogs = gatewayLogs.filter((l) => l.intelliLinkId === primaryPiId).slice(0, 4);
-  const facilityTasks = siteTasks.filter(
-    (t) => t.facilityId === facility.id || (t.farmId === farm.id && !facilityTasksFallbackUsed(siteTasks, facility.id))
-  );
-
-  function facilityTasksFallbackUsed(all: SiteTask[], facId: string) {
-    return all.some((item) => item.facilityId === facId);
-  }
 
   const startEdit = (id: string, currentName: string) => {
     setCtrlErr(null);
@@ -697,15 +693,25 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
       {facility.controllers.map((ctrl) => {
         const isAttn = ctrl.status === 'ATTENTION';
         const isSel = ctrl.id === selectedControllerId;
+        const isExpanded = expandedCtrlId === ctrl.id;
         const isEditing = editingCtrlId === ctrl.id;
         const displayName = ctrl.label || ctrl.model;
+        const ctrlGw = gateways.find((g) => g.id === ctrl.intelliLinkId) || gateways[0];
+        const ctrlLogs = gatewayLogs
+          .filter((l) => l.intelliLinkId === ctrl.intelliLinkId)
+          .slice(0, 3);
+        const ctrlTasks = siteTasks.filter(
+          (t) =>
+            t.controllerSerial === ctrl.serial ||
+            (!t.controllerSerial && t.facilityId === facility.id)
+        );
         return (
           <View
             key={ctrl.id}
             style={[styles.listCard, isSel && styles.listCardSelected]}
           >
             <TouchableOpacity
-              onPress={() => onSelectController(ctrl.id)}
+              onPress={() => setExpandedCtrlId(isExpanded ? null : ctrl.id)}
               activeOpacity={0.85}
               style={{ gap: 6 }}
             >
@@ -721,47 +727,222 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
                     {displayName}
                   </Text>
                 </View>
-                <View
-                  style={[
-                    styles.pillBadge,
-                    { backgroundColor: isAttn ? '#FEF3C7' : '#DCFCE7' },
-                  ]}
-                >
-                  <Text
+                <View style={styles.rowGap8}>
+                  <View
                     style={[
-                      styles.pillBadgeText,
-                      { color: isAttn ? '#B45309' : '#15803D' },
+                      styles.pillBadge,
+                      { backgroundColor: isAttn ? '#FEF3C7' : '#DCFCE7' },
                     ]}
                   >
-                    {ctrl.status}
-                  </Text>
+                    <Text
+                      style={[
+                        styles.pillBadgeText,
+                        { color: isAttn ? '#B45309' : '#15803D' },
+                      ]}
+                    >
+                      {ctrl.status}
+                    </Text>
+                  </View>
+                  <ChevronDown
+                    size={15}
+                    color="#4B5563"
+                    style={{ transform: [{ rotate: isExpanded ? '180deg' : '0deg' }] }}
+                  />
                 </View>
               </View>
 
               <Text style={styles.monoSmall}>
                 {ctrl.model} · {ctrl.serial} · {ctrl.intelliLinkId} ({ctrl.usbPort})
               </Text>
+            </TouchableOpacity>
 
-              <View style={styles.farmCardFooter}>
-                <TouchableOpacity
-                  onPress={() => startEdit(ctrl.id, displayName)}
-                  style={styles.crumbChip}
-                >
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                    <Pencil size={10} color="#4B5563" />
-                    <Text style={styles.crumbChipText}>
-                      {isEditing ? 'Close' : 'Rename / Remove'}
-                    </Text>
-                  </View>
-                </TouchableOpacity>
-                <View style={styles.drillBadge}>
-                  <Text style={styles.drillBadgeText}>
-                    Controls & {ctrl.sensors.length} Probes
+            <View style={styles.farmCardFooter}>
+              <TouchableOpacity
+                onPress={() => startEdit(ctrl.id, displayName)}
+                style={styles.crumbChip}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                  <Pencil size={10} color="#4B5563" />
+                  <Text style={styles.crumbChipText}>
+                    {isEditing ? 'Close' : 'Rename / Remove'}
                   </Text>
-                  <ChevronRight size={12} color="#34D399" />
+                </View>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={() => onSelectController(ctrl.id)}
+                activeOpacity={0.85}
+                style={styles.drillBadge}
+              >
+                <Text style={styles.drillBadgeText}>
+                  Controls & {ctrl.sensors.length} Probes
+                </Text>
+                <ChevronRight size={12} color="#34D399" />
+              </TouchableOpacity>
+            </View>
+
+            {/* Uncollapsed Dropdown: IntelliLink Connection Log, Re-scan/Scan Pi, & Controller Tasks */}
+            {isExpanded && (
+              <View
+                style={{
+                  marginTop: 8,
+                  paddingTop: 10,
+                  borderTopWidth: 1,
+                  borderTopColor: '#E5E7EB',
+                  gap: 10,
+                }}
+              >
+                <View
+                  style={{
+                    backgroundColor: '#F8FAFC',
+                    borderRadius: 10,
+                    borderWidth: 1,
+                    borderColor: '#E2E8F0',
+                    padding: 10,
+                    gap: 6,
+                  }}
+                >
+                  <View style={styles.rowBetweenCenter}>
+                    <View style={[styles.rowGap8, { flex: 1 }]}>
+                      <Wifi size={14} color="#15803D" />
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#111827' }}>
+                          IntelliLink: {ctrl.intelliLinkId} ({ctrl.usbPort})
+                        </Text>
+                        {ctrlGw && (
+                          <Text style={styles.mutedSmall}>
+                            {ctrlGw.ipAddress} · {ctrlGw.uplink} · {ctrlGw.firmware}
+                          </Text>
+                        )}
+                      </View>
+                    </View>
+                  </View>
+
+                  <View style={styles.actionPairRow}>
+                    <TouchableOpacity
+                      onPress={() => onRescanGateway(ctrl.intelliLinkId)}
+                      style={[styles.crumbChip, { flex: 1, alignItems: 'center' }]}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                        <RefreshCw size={10} color="#15803D" />
+                        <Text style={[styles.crumbChipText, { color: '#15803D' }]}>
+                          Re-scan Pi
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={onOpenLinkController}
+                      style={[styles.crumbChip, { flex: 1, alignItems: 'center' }]}
+                    >
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                        <QrCode size={10} color="#111827" />
+                        <Text style={[styles.crumbChipText, { color: '#111827' }]}>
+                          Scan Pi / QR
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+                  </View>
+
+                  <Text style={[styles.inputLabel, { marginTop: 2, marginBottom: 0 }]}>
+                    Connection Log ({ctrl.intelliLinkId})
+                  </Text>
+                  {ctrlLogs.map((log) => (
+                    <View
+                      key={`${ctrl.id}-${log.id}`}
+                      style={{
+                        borderLeftWidth: 2,
+                        borderLeftColor:
+                          log.level === 'ERROR'
+                            ? '#DC2626'
+                            : log.level === 'WARN'
+                              ? '#D97706'
+                              : '#15803D',
+                        paddingLeft: 8,
+                        paddingVertical: 1,
+                      }}
+                    >
+                      <Text style={{ fontSize: 10, fontWeight: '700', color: '#475569' }}>
+                        {log.timestamp} · {log.level}
+                      </Text>
+                      <Text style={{ fontSize: 10.5, color: '#111827' }}>{log.message}</Text>
+                    </View>
+                  ))}
+                </View>
+
+                {/* Controller-Specific Tasks */}
+                <View style={{ gap: 6 }}>
+                  <Text style={styles.inputLabel}>
+                    Tasks for {ctrl.serial} ({ctrlTasks.length})
+                  </Text>
+                  {ctrlTasks.length === 0 ? (
+                    <Text style={styles.mutedSmall}>No open tasks for {ctrl.serial}.</Text>
+                  ) : (
+                    ctrlTasks.map((t) => (
+                      <TouchableOpacity
+                        key={t.id}
+                        onPress={() => onToggleTask(t.id)}
+                        style={{
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 8,
+                          paddingVertical: 4,
+                        }}
+                      >
+                        {t.completed ? (
+                          <CheckSquare size={15} color="#15803D" />
+                        ) : (
+                          <Square size={15} color="#6B7280" />
+                        )}
+                        <View style={{ flex: 1 }}>
+                          <Text
+                            style={{
+                              fontSize: 11.5,
+                              fontWeight: '700',
+                              color: t.completed ? '#9CA3AF' : '#111827',
+                              textDecorationLine: t.completed ? 'line-through' : 'none',
+                            }}
+                          >
+                            {t.title}
+                          </Text>
+                          <Text style={styles.mutedSmall}>
+                            {t.category} · {t.dueLabel}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                    ))
+                  )}
+                  <View style={styles.actionPairRow}>
+                    <TextInput
+                      value={newTaskTitle}
+                      onChangeText={setNewTaskTitle}
+                      placeholder={`Add task for ${ctrl.serial}...`}
+                      placeholderTextColor="#9CA3AF"
+                      style={[styles.textInput, { flex: 1 }]}
+                    />
+                    <TouchableOpacity
+                      style={styles.smallPulseBtn}
+                      onPress={() => {
+                        const res = onAddTask(
+                          farm.id,
+                          facility.id,
+                          newTaskTitle,
+                          'Inspection',
+                          ctrl.serial
+                        );
+                        if (!res.ok) {
+                          setTaskErr(res.error);
+                        } else {
+                          setTaskErr(null);
+                          setNewTaskTitle('');
+                        }
+                      }}
+                    >
+                      <Text style={styles.smallPulseBtnText}>+ Task</Text>
+                    </TouchableOpacity>
+                  </View>
+                  {taskErr && <Text style={styles.errorText}>{taskErr}</Text>}
                 </View>
               </View>
-            </TouchableOpacity>
+            )}
 
             {isEditing && (
               <View
@@ -806,127 +987,6 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
           </View>
         );
       })}
-
-      {/* IntelliLink Gateway & Connection Log (Inside the Facility where Pi lives) */}
-      {pairedGateway && (
-        <View style={styles.whiteCard}>
-          <View style={styles.rowBetweenCenter}>
-            <View style={[styles.rowGap8, { flex: 1 }]}>
-              <Wifi size={15} color="#15803D" />
-              <View style={{ flex: 1 }}>
-                <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#111827' }}>
-                  IntelliLink · {pairedGateway.id}
-                </Text>
-                <Text style={styles.mutedSmall}>
-                  {pairedGateway.ipAddress} · {pairedGateway.uplink} · {pairedGateway.firmware}
-                </Text>
-              </View>
-            </View>
-            <TouchableOpacity
-              onPress={() => onRescanGateway(pairedGateway.id)}
-              style={styles.crumbChip}
-            >
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                <RefreshCw size={10} color="#15803D" />
-                <Text style={[styles.crumbChipText, { color: '#15803D' }]}>Re-scan Pi</Text>
-              </View>
-            </TouchableOpacity>
-          </View>
-
-          <View style={{ marginTop: 10, gap: 5 }}>
-            <Text style={styles.inputLabel}>Connection & Serial Log</Text>
-            {facilityLogs.map((log) => (
-              <View
-                key={log.id}
-                style={{
-                  borderLeftWidth: 2,
-                  borderLeftColor:
-                    log.level === 'ERROR'
-                      ? '#DC2626'
-                      : log.level === 'WARN'
-                        ? '#D97706'
-                        : '#15803D',
-                  paddingLeft: 8,
-                  paddingVertical: 2,
-                }}
-              >
-                <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#475569' }}>
-                  {log.timestamp} · {log.level}
-                </Text>
-                <Text style={{ fontSize: 11, color: '#111827' }}>{log.message}</Text>
-              </View>
-            ))}
-          </View>
-        </View>
-      )}
-
-      {/* Site Tasks & Probe Calibration Checklist (Inside Farm / Facility) */}
-      <View style={styles.whiteCard}>
-        <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#111827', marginBottom: 6 }}>
-          Facility Tasks & Calibrations
-        </Text>
-        <View style={{ gap: 6 }}>
-          {facilityTasks.map((t) => (
-            <TouchableOpacity
-              key={t.id}
-              onPress={() => onToggleTask(t.id)}
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 8,
-                paddingVertical: 6,
-                borderBottomWidth: 1,
-                borderBottomColor: '#F3F4F6',
-              }}
-            >
-              {t.completed ? (
-                <CheckSquare size={16} color="#15803D" />
-              ) : (
-                <Square size={16} color="#6B7280" />
-              )}
-              <View style={{ flex: 1 }}>
-                <Text
-                  style={{
-                    fontSize: 12,
-                    fontWeight: '700',
-                    color: t.completed ? '#9CA3AF' : '#111827',
-                    textDecorationLine: t.completed ? 'line-through' : 'none',
-                  }}
-                >
-                  {t.title}
-                </Text>
-                <Text style={styles.mutedSmall}>
-                  {t.category} · {t.dueLabel}
-                </Text>
-              </View>
-            </TouchableOpacity>
-          ))}
-        </View>
-        <View style={[styles.actionPairRow, { marginTop: 10 }]}>
-          <TextInput
-            value={newTaskTitle}
-            onChangeText={setNewTaskTitle}
-            placeholder="Add calibration or tank task..."
-            placeholderTextColor="#9CA3AF"
-            style={[styles.textInput, { flex: 1 }]}
-          />
-          <TouchableOpacity
-            style={styles.smallPulseBtn}
-            onPress={() => {
-              const res = onAddTask(farm.id, facility.id, newTaskTitle, 'Inspection');
-              if (!res.ok) {
-                setTaskErr(res.error);
-              } else {
-                setTaskErr(null);
-                setNewTaskTitle('');
-              }
-            }}
-          >
-            <Text style={styles.smallPulseBtnText}>+ Task</Text>
-          </TouchableOpacity>
-        </View>
-        {taskErr && <Text style={styles.errorText}>{taskErr}</Text>}
-      </View>
     </View>
   );
 };

@@ -1206,7 +1206,8 @@ export function useMobileTelemetry() {
       farmId: string,
       facilityId: string,
       title: string,
-      category: SiteTask['category']
+      category: SiteTask['category'],
+      controllerSerial?: string
     ): { ok: true } | { ok: false; error: string } => {
       const clean = title.trim();
       if (clean.length < 3) return { ok: false, error: 'Task title must be at least 3 chars.' };
@@ -1215,6 +1216,7 @@ export function useMobileTelemetry() {
           id: `task-${Date.now()}`,
           farmId,
           facilityId,
+          controllerSerial,
           title: clean,
           category,
           dueLabel: 'Scheduled · Today',

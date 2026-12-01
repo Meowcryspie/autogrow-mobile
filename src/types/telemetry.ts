@@ -184,6 +184,7 @@ export interface SiteTask {
   id: string;
   farmId: string;
   facilityId: string;
+  controllerSerial?: string;
   title: string;
   category: 'Calibration' | 'Refill' | 'Filter' | 'Inspection';
   dueLabel: string;
