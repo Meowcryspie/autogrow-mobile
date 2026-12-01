@@ -91,7 +91,7 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
   return (
     <View style={styles.screenGap}>
       <View style={styles.rowBetweenCenter}>
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, minWidth: 160 }}>
           <Text style={styles.sectionHeading}>Trends & Link Health</Text>
           <Text style={styles.mutedSmall}>
             Farm-Specific EC · pH · VPD & IntelliLink Schematic
@@ -207,7 +207,7 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
       {/* 3 Essential Farm-Specific Charts */}
       <View style={styles.whiteCard}>
         <View style={styles.rowBetweenCenter}>
-          <Text style={{ fontSize: 13, fontWeight: '800', color: '#111827' }}>
+          <Text style={{ fontSize: 13, fontWeight: '800', color: '#111827', flex: 1, minWidth: 140 }}>
             EC Conductivity
           </Text>
           <Text style={{ fontSize: 14, fontWeight: '900', color: '#15803D' }}>
@@ -229,7 +229,7 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
 
       <View style={styles.whiteCard}>
         <View style={styles.rowBetweenCenter}>
-          <Text style={{ fontSize: 13, fontWeight: '800', color: '#111827' }}>
+          <Text style={{ fontSize: 13, fontWeight: '800', color: '#111827', flex: 1, minWidth: 140 }}>
             pH Acidity Drift
           </Text>
           <Text style={{ fontSize: 14, fontWeight: '900', color: '#0284C7' }}>
@@ -251,7 +251,7 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
 
       <View style={styles.whiteCard}>
         <View style={styles.rowBetweenCenter}>
-          <Text style={{ fontSize: 13, fontWeight: '800', color: '#111827' }}>
+          <Text style={{ fontSize: 13, fontWeight: '800', color: '#111827', flex: 1, minWidth: 150 }}>
             Vapor Pressure Deficit (VPD)
           </Text>
           <Text style={{ fontSize: 14, fontWeight: '900', color: '#D97706' }}>
@@ -635,7 +635,7 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
       {/* Yield Output Trend Chart */}
       <View style={styles.whiteCard}>
         <View style={styles.rowBetweenCenter}>
-          <Text style={{ fontSize: 13, fontWeight: '800', color: '#111827' }}>
+          <Text style={{ fontSize: 13, fontWeight: '800', color: '#111827', flex: 1, minWidth: 140 }}>
             Yield Output Trend ({yieldPeriod})
           </Text>
           <Text style={{ fontSize: 13.5, fontWeight: '900', color: '#15803D' }}>
@@ -692,7 +692,7 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
           />
 
           <View style={styles.grid2}>
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, minWidth: 120 }}>
               <Text style={styles.inputLabel}>Total Harvest (kg) *</Text>
               <TextInput
                 value={totalKgInput}
@@ -701,7 +701,7 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
                 style={styles.textInput}
               />
             </View>
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, minWidth: 120 }}>
               <Text style={styles.inputLabel}>Grow Area (m²) *</Text>
               <TextInput
                 value={areaInput}
@@ -713,7 +713,7 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
           </View>
 
           <View style={[styles.grid2, { marginTop: 8 }]}>
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, minWidth: 120 }}>
               <Text style={styles.inputLabel}>Grade A Weight (kg)</Text>
               <TextInput
                 value={gradeAKgInput}
@@ -722,20 +722,20 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
                 style={styles.textInput}
               />
             </View>
-            <View style={{ flex: 1 }}>
+            <View style={{ flex: 1, minWidth: 120 }}>
               <Text style={styles.inputLabel}>Cycle Days / BRIX</Text>
               <View style={{ flexDirection: 'row', gap: 4 }}>
                 <TextInput
                   value={cycleInput}
                   onChangeText={setCycleInput}
                   keyboardType="numeric"
-                  style={[styles.textInput, { flex: 1 }]}
+                  style={[styles.textInput, { flex: 1, minWidth: 0 }]}
                 />
                 <TextInput
                   value={brixInput}
                   onChangeText={setBrixInput}
                   keyboardType="numeric"
-                  style={[styles.textInput, { flex: 1 }]}
+                  style={[styles.textInput, { flex: 1, minWidth: 0 }]}
                 />
               </View>
             </View>
@@ -931,7 +931,7 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
               </View>
               <Text style={styles.mutedSmall}>{rec.note}</Text>
               <View style={[styles.rowBetweenCenter, { marginTop: 4 }]}>
-                <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#0F172A' }}>
+                <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#0F172A', flex: 1, minWidth: 140 }}>
                   EC {rec.targetEc.toFixed(1)} · pH {rec.targetPh.toFixed(1)} · VPD {rec.targetVpd.toFixed(2)}
                 </Text>
                 <TouchableOpacity
@@ -1027,7 +1027,7 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
   return (
     <View style={styles.screenGap}>
       <View style={styles.rowBetweenCenter}>
-        <View>
+        <View style={{ flex: 1, minWidth: 160 }}>
           <Text style={styles.sectionHeading}>Alarms & Limit Setup</Text>
           <Text style={styles.mutedSmall}>Threshold Monitoring & Auto Dosing Lockouts</Text>
         </View>
@@ -1154,7 +1154,7 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
           }
         >
           <View style={styles.rowBetweenCenter}>
-            <Text style={{ fontSize: 11, fontWeight: '800', color: '#B45309' }}>
+            <Text style={{ fontSize: 11, fontWeight: '800', color: '#B45309', flex: 1, minWidth: 0 }}>
               THRESHOLD ALARM · DOSING PAUSED
             </Text>
             <ChevronRight size={14} color="#B45309" />
@@ -1549,8 +1549,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           style={[styles.textInput, { marginBottom: 8 }]}
         />
 
-        <View style={styles.grid2}>
-          <View style={{ flex: 1 }}>
+        <View style={{ gap: 8 }}>
+          <View>
             <Text style={styles.inputLabel}>Farm Organization</Text>
             <TextInput
               value={organization}
@@ -1558,7 +1558,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               style={styles.textInput}
             />
           </View>
-          <View style={{ flex: 1 }}>
+          <View>
             <Text style={styles.inputLabel}>Role</Text>
             <TextInput value={role} onChangeText={setRole} style={styles.textInput} />
           </View>
@@ -1628,10 +1628,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           style={styles.rowBetweenCenter}
           onPress={() => setShowSiteWalkthrough((v) => !v)}
         >
-          <Text style={{ fontSize: 13, fontWeight: '800', color: '#111827' }}>
+          <Text style={{ fontSize: 13, fontWeight: '800', color: '#111827', flex: 1, minWidth: 0 }}>
             On-Site Walkthrough (New Staff Guide)
           </Text>
-          <Text style={{ fontSize: 11, fontWeight: '700', color: '#15803D' }}>
+          <Text style={{ fontSize: 11, fontWeight: '700', color: '#15803D', flexShrink: 0 }}>
             {showSiteWalkthrough ? 'Hide' : 'Read'}
           </Text>
         </TouchableOpacity>
@@ -1656,13 +1656,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           style={styles.rowBetweenCenter}
           onPress={() => setShowRecipeManual((v) => !v)}
         >
-          <View style={styles.rowGap8}>
+          <View style={[styles.rowGap8, { flex: 1, minWidth: 0 }]}>
             <BookOpen size={16} color="#15803D" />
-            <Text style={{ fontSize: 13, fontWeight: '800', color: '#111827' }}>
+            <Text style={{ fontSize: 13, fontWeight: '800', color: '#111827', flex: 1, flexShrink: 1 }}>
               Recipe Manual (All Crop Libraries)
             </Text>
           </View>
-          <Text style={{ fontSize: 11, fontWeight: '700', color: '#15803D' }}>
+          <Text style={{ fontSize: 11, fontWeight: '700', color: '#15803D', flexShrink: 0 }}>
             {showRecipeManual ? 'Hide' : 'Open'}
           </Text>
         </TouchableOpacity>
@@ -1732,13 +1732,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           style={styles.rowBetweenCenter}
           onPress={() => setShowTechLink((v) => !v)}
         >
-          <View style={styles.rowGap8}>
+          <View style={[styles.rowGap8, { flex: 1, minWidth: 0 }]}>
             <ShieldCheck size={16} color="#4B5563" />
-            <Text style={{ fontSize: 12.5, fontWeight: '700', color: '#374151' }}>
+            <Text style={{ fontSize: 12.5, fontWeight: '700', color: '#374151', flex: 1, flexShrink: 1 }}>
               Advanced · Site Technician Server Link
             </Text>
           </View>
-          <Text style={{ fontSize: 11, fontWeight: '700', color: '#15803D' }}>
+          <Text style={{ fontSize: 11, fontWeight: '700', color: '#15803D', flexShrink: 0 }}>
             {showTechLink ? 'Hide' : 'Show'}
           </Text>
         </TouchableOpacity>

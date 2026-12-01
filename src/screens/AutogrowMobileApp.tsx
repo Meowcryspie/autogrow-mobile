@@ -524,13 +524,14 @@ export const AutogrowMobileApp: React.FC = () => {
                       styles.pillBadge,
                       {
                         backgroundColor: isInterlockLocked ? '#FEE2E2' : '#065F46',
+                        flexShrink: 1,
                       },
                     ]}
                   >
                     <Text
                       style={[
                         styles.pillBadgeText,
-                        { color: isInterlockLocked ? '#DC2626' : '#34D399' },
+                        { color: isInterlockLocked ? '#DC2626' : '#34D399', flexShrink: 1 },
                       ]}
                     >
                       {dosingMode === 'Off'
@@ -553,6 +554,8 @@ export const AutogrowMobileApp: React.FC = () => {
                       borderRadius: 6,
                       paddingHorizontal: 8,
                       paddingVertical: 4,
+                      flexShrink: 0,
+                      maxWidth: '100%',
                     }}
                   >
                     <Sliders size={11} color="#34D399" />
@@ -593,8 +596,8 @@ export const AutogrowMobileApp: React.FC = () => {
 
                   <View style={{ gap: 8 }}>
                     <View style={styles.rowBetweenCenter}>
-                      <Text style={styles.inputLabel}>Mix Wait Between Doses</Text>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Text style={[styles.inputLabel, { marginBottom: 0, flexShrink: 1 }]}>Mix Wait Between Doses</Text>
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
                         <TouchableOpacity
                           style={styles.stepCircleBtn}
                           onPress={() =>
@@ -620,8 +623,8 @@ export const AutogrowMobileApp: React.FC = () => {
                     </View>
 
                     <View style={styles.rowBetweenCenter}>
-                      <Text style={styles.inputLabel}>EC Low / High Alarm (mS)</Text>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Text style={[styles.inputLabel, { marginBottom: 0, flex: 1, minWidth: 120 }]}>EC Low / High Alarm (mS)</Text>
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, maxWidth: '100%' }}>
                         <TouchableOpacity
                           style={styles.stepCircleBtn}
                           onPress={() =>
@@ -673,8 +676,8 @@ export const AutogrowMobileApp: React.FC = () => {
                     </View>
 
                     <View style={styles.rowBetweenCenter}>
-                      <Text style={styles.inputLabel}>pH Low / High Alarm</Text>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Text style={[styles.inputLabel, { marginBottom: 0, flex: 1, minWidth: 120 }]}>pH Low / High Alarm</Text>
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, maxWidth: '100%' }}>
                         <TouchableOpacity
                           style={styles.stepCircleBtn}
                           onPress={() =>
@@ -748,8 +751,8 @@ export const AutogrowMobileApp: React.FC = () => {
                       </TouchableOpacity>
                     </View>
                     <View style={styles.rowBetweenCenter}>
-                      <Text style={styles.inputLabel}>Night Food Target (EC)</Text>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Text style={[styles.inputLabel, { marginBottom: 0, flex: 1, minWidth: 120 }]}>Night Food Target (EC)</Text>
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
                         <TouchableOpacity
                           style={styles.stepCircleBtn}
                           onPress={() =>
@@ -821,8 +824,8 @@ export const AutogrowMobileApp: React.FC = () => {
                       ))}
                     </View>
                     <View style={styles.rowBetweenCenter}>
-                      <Text style={styles.inputLabel}>Stations ({ctrlSettings.irrigationStations}) · Run Time</Text>
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Text style={[styles.inputLabel, { marginBottom: 0, flex: 1, minWidth: 120 }]}>Stations ({ctrlSettings.irrigationStations}) · Run Time</Text>
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, maxWidth: '100%' }}>
                         <TouchableOpacity
                           style={styles.stepCircleBtn}
                           onPress={() =>
@@ -939,7 +942,7 @@ export const AutogrowMobileApp: React.FC = () => {
               {/* ==================== ABOVE: CONTROLLER & DOSING CONTROLS ==================== */}
               <View>
                 <View style={styles.rowBetweenCenter}>
-                  <Text style={styles.sectionHeading}>Controller & Dosing Controls</Text>
+                  <Text style={[styles.sectionHeading, { flex: 1, minWidth: 160 }]}>Controller & Dosing Controls</Text>
                   <Text style={styles.monoSmall}>{selectedController.doseCountHour} DC/h</Text>
                 </View>
                 <Text style={styles.mutedSmall}>
@@ -976,7 +979,7 @@ export const AutogrowMobileApp: React.FC = () => {
                     Dosing Mode:
                   </Text>
                 </View>
-                <View style={{ flexDirection: 'row', gap: 6 }}>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, maxWidth: '100%' }}>
                   {(['Auto', 'Manual', 'Off'] as const).map((mode) => {
                     const active = dosingMode === mode;
                     return (
@@ -1001,7 +1004,7 @@ export const AutogrowMobileApp: React.FC = () => {
 
               <View style={styles.whiteCard}>
                 <View style={styles.rowBetweenCenter}>
-                  <View>
+                  <View style={{ flex: 1, minWidth: 130 }}>
                     <Text style={[styles.cardSubTitle, { marginBottom: 1 }]}>
                       Plant Food Target (EC)
                     </Text>
@@ -1009,7 +1012,7 @@ export const AutogrowMobileApp: React.FC = () => {
                       Day {targetEC.toFixed(1)} · Night {ctrlSettings.nightEcTarget.toFixed(1)} mS
                     </Text>
                   </View>
-                  <View style={styles.stepperRow}>
+                  <View style={[styles.stepperRow, { gap: 10 }]}>
                     <TouchableOpacity
                       style={styles.stepCircleBtn}
                       onPress={() => setTargetEC((prev) => clampTargetEc(prev - 0.1))}
@@ -1067,7 +1070,7 @@ export const AutogrowMobileApp: React.FC = () => {
                     <View key={ch.id} style={[styles.pumpCard, isActive && styles.pumpCardActive]}>
                       <Text style={styles.pumpIdLabel}>{ch.id.toUpperCase()}</Text>
                       <Text style={styles.pumpName}>{ch.name}</Text>
-                      <View style={styles.rowBetweenCenter}>
+                      <View style={[styles.rowBetweenCenter, { gap: 4 }]}>
                         <Text style={[styles.pumpState, isActive && { color: '#15803D' }]}>
                           {isActive ? `RUNNING (${st.remaining_seconds}s)` : 'STANDBY'}
                         </Text>
@@ -1205,7 +1208,7 @@ export const AutogrowMobileApp: React.FC = () => {
                     style={[styles.listCard, isAlert && { borderColor: '#FCD34D' }]}
                   >
                     <View style={styles.rowBetweenCenter}>
-                      <View style={{ flex: 1 }}>
+                      <View style={{ flex: 1, minWidth: 120 }}>
                         <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#111827' }}>
                           {sensor.name}
                         </Text>

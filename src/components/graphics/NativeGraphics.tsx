@@ -1,4 +1,5 @@
 import React from 'react';
+import { View } from 'react-native';
 import Svg, { Path, Polygon, Ellipse, Line, G, Rect, Text as SvgText } from 'react-native-svg';
 
 const U = 22;
@@ -77,16 +78,18 @@ export const FarmOneSvg: React.FC = () => {
   };
 
   return (
-    <Svg viewBox="0 0 340 180" width="100%" height={140}>
-      <Polygon points={`${ptStr(gTop1)} ${ptStr(gTop2)} ${ptStr(gBot2)} ${ptStr(gBot1)}`} fill="#234632" />
-      <Polygon points={`${ptStr(gTop2)} ${ptStr(gTop3)} ${ptStr(gBot3)} ${ptStr(gBot2)}`} fill="#1B3827" />
-      <Polygon points={`${ptStr(gTop0)} ${ptStr(gTop1)} ${ptStr(gTop2)} ${ptStr(gTop3)}`} fill="#2E5A3F" />
-      {renderGreenhouse(0.5, 0.5, 2.3, 2.1, 'gh-1')}
-      {renderGreenhouse(3.0, 0.5, 4.8, 2.1, 'gh-2')}
-      {renderGreenhouse(0.5, 2.9, 2.3, 4.5, 'gh-3')}
-      {renderTank(4.1, 3.3, 'tank-1')}
-      {renderTank(4.1, 4.3, 'tank-2')}
-    </Svg>
+    <View style={{ width: '100%', maxWidth: 320, aspectRatio: 340 / 180, alignSelf: 'center' }}>
+      <Svg viewBox="0 0 340 180" width="100%" height="100%" preserveAspectRatio="xMidYMid meet">
+        <Polygon points={`${ptStr(gTop1)} ${ptStr(gTop2)} ${ptStr(gBot2)} ${ptStr(gBot1)}`} fill="#234632" />
+        <Polygon points={`${ptStr(gTop2)} ${ptStr(gTop3)} ${ptStr(gBot3)} ${ptStr(gBot2)}`} fill="#1B3827" />
+        <Polygon points={`${ptStr(gTop0)} ${ptStr(gTop1)} ${ptStr(gTop2)} ${ptStr(gTop3)}`} fill="#2E5A3F" />
+        {renderGreenhouse(0.5, 0.5, 2.3, 2.1, 'gh-1')}
+        {renderGreenhouse(3.0, 0.5, 4.8, 2.1, 'gh-2')}
+        {renderGreenhouse(0.5, 2.9, 2.3, 4.5, 'gh-3')}
+        {renderTank(4.1, 3.3, 'tank-1')}
+        {renderTank(4.1, 4.3, 'tank-2')}
+      </Svg>
+    </View>
   );
 };
 
@@ -155,20 +158,22 @@ export const FarmTwoSvg: React.FC = () => {
   };
 
   return (
-    <Svg viewBox="0 0 340 180" width="100%" height={140}>
-      <Polygon points={`${ptStr(gTop1)} ${ptStr(gTop2)} ${ptStr(gBot2)} ${ptStr(gBot1)}`} fill="#3A4A29" />
-      <Polygon points={`${ptStr(gTop2)} ${ptStr(gTop3)} ${ptStr(gBot3)} ${ptStr(gBot2)}`} fill="#2E3B20" />
-      <Polygon points={`${ptStr(gTop0)} ${ptStr(gTop1)} ${ptStr(gTop2)} ${ptStr(gTop3)}`} fill="#4A5C34" />
-      {renderBox(0.6, 0.5, 4.2, 1.0, 6, '#7A5A3A', '#5E4329', '#5FB36A', 'bed-1')}
-      {renderBox(0.6, 1.4, 4.2, 1.9, 6, '#7A5A3A', '#5E4329', '#5FB36A', 'bed-2')}
-      {renderBox(4.5, 0.5, 5.6, 2.0, 24, '#DAD5C7', '#B7B1A1', '#EFECE2', 'shed')}
-      {renderBox(0.6, 2.3, 4.2, 2.8, 6, '#7A5A3A', '#5E4329', '#5FB36A', 'bed-3')}
-      {renderBox(0.6, 3.2, 4.2, 3.7, 6, '#7A5A3A', '#5E4329', '#5FB36A', 'bed-4')}
-      {renderTank(1, 4.4, 'tank-1')}
-      {renderTank(2, 4.4, 'tank-2')}
-      {renderTank(3, 4.4, 'tank-3')}
-      {renderTank(4, 4.4, 'tank-4')}
-    </Svg>
+    <View style={{ width: '100%', maxWidth: 320, aspectRatio: 340 / 180, alignSelf: 'center' }}>
+      <Svg viewBox="0 0 340 180" width="100%" height="100%" preserveAspectRatio="xMidYMid meet">
+        <Polygon points={`${ptStr(gTop1)} ${ptStr(gTop2)} ${ptStr(gBot2)} ${ptStr(gBot1)}`} fill="#3A4A29" />
+        <Polygon points={`${ptStr(gTop2)} ${ptStr(gTop3)} ${ptStr(gBot3)} ${ptStr(gBot2)}`} fill="#2E3B20" />
+        <Polygon points={`${ptStr(gTop0)} ${ptStr(gTop1)} ${ptStr(gTop2)} ${ptStr(gTop3)}`} fill="#4A5C34" />
+        {renderBox(0.6, 0.5, 4.2, 1.0, 6, '#7A5A3A', '#5E4329', '#5FB36A', 'bed-1')}
+        {renderBox(0.6, 1.4, 4.2, 1.9, 6, '#7A5A3A', '#5E4329', '#5FB36A', 'bed-2')}
+        {renderBox(4.5, 0.5, 5.6, 2.0, 24, '#DAD5C7', '#B7B1A1', '#EFECE2', 'shed')}
+        {renderBox(0.6, 2.3, 4.2, 2.8, 6, '#7A5A3A', '#5E4329', '#5FB36A', 'bed-3')}
+        {renderBox(0.6, 3.2, 4.2, 3.7, 6, '#7A5A3A', '#5E4329', '#5FB36A', 'bed-4')}
+        {renderTank(1, 4.4, 'tank-1')}
+        {renderTank(2, 4.4, 'tank-2')}
+        {renderTank(3, 4.4, 'tank-3')}
+        {renderTank(4, 4.4, 'tank-4')}
+      </Svg>
+    </View>
   );
 };
 
@@ -227,26 +232,28 @@ export const EcGaugeSvg: React.FC<EcGaugeSvgProps> = ({ ec, target, lowLimit, hi
   };
 
   return (
-    <Svg viewBox="0 0 300 178" width="100%" height={170}>
-      <Path d={bgPath} fill="none" stroke="#E5E7EB" strokeWidth={14} strokeLinecap="round" />
-      <Path d={safeArc} fill="none" stroke="#76b82a" strokeWidth={14} opacity={0.3} />
-      <Path d={valPath} fill="none" stroke="#15803D" strokeWidth={14} strokeLinecap="round" />
-      {renderTick(lowLimit, '#D97706', 3, 12)}
-      {renderTick(highLimit, '#D97706', 3, 12)}
-      {renderTick(target, '#111827', 4, 16)}
-      <SvgText x={24} y={165} fill="#9CA3AF" fontSize={11} fontWeight="600">
-        1.0
-      </SvgText>
-      <SvgText x={264} y={165} fill="#9CA3AF" fontSize={11} fontWeight="600">
-        2.6
-      </SvgText>
-      <SvgText x={cx} y={cy - 12} textAnchor="middle" fill="#111827" fontSize={40} fontWeight="800">
-        {ec.toFixed(2)}
-      </SvgText>
-      <SvgText x={cx} y={cy + 10} textAnchor="middle" fill="#6B7280" fontSize={12} fontWeight="700">
-        mS/cm
-      </SvgText>
-    </Svg>
+    <View style={{ width: '100%', maxWidth: 300, aspectRatio: 300 / 178, alignSelf: 'center' }}>
+      <Svg viewBox="0 0 300 178" width="100%" height="100%" preserveAspectRatio="xMidYMid meet">
+        <Path d={bgPath} fill="none" stroke="#E5E7EB" strokeWidth={14} strokeLinecap="round" />
+        <Path d={safeArc} fill="none" stroke="#76b82a" strokeWidth={14} opacity={0.3} />
+        <Path d={valPath} fill="none" stroke="#15803D" strokeWidth={14} strokeLinecap="round" />
+        {renderTick(lowLimit, '#D97706', 3, 12)}
+        {renderTick(highLimit, '#D97706', 3, 12)}
+        {renderTick(target, '#111827', 4, 16)}
+        <SvgText x={24} y={165} fill="#9CA3AF" fontSize={11} fontWeight="600">
+          1.0
+        </SvgText>
+        <SvgText x={264} y={165} fill="#9CA3AF" fontSize={11} fontWeight="600">
+          2.6
+        </SvgText>
+        <SvgText x={cx} y={cy - 12} textAnchor="middle" fill="#111827" fontSize={40} fontWeight="800">
+          {ec.toFixed(2)}
+        </SvgText>
+        <SvgText x={cx} y={cy + 10} textAnchor="middle" fill="#6B7280" fontSize={12} fontWeight="700">
+          mS/cm
+        </SvgText>
+      </Svg>
+    </View>
   );
 };
 
@@ -298,7 +305,8 @@ export const TrendSparkChartSvg: React.FC<TrendSparkChartSvgProps> = ({
   const lastY = toY(values[values.length - 1] ?? safeMin);
 
   return (
-    <Svg viewBox={`0 0 ${w} ${h}`} width="100%" height={88}>
+    <View style={{ width: '100%', aspectRatio: w / h }}>
+      <Svg viewBox={`0 0 ${w} ${h}`} width="100%" height="100%" preserveAspectRatio="xMidYMid meet">
       <Rect
         x={padL}
         y={bandTop}
@@ -329,5 +337,6 @@ export const TrendSparkChartSvg: React.FC<TrendSparkChartSvgProps> = ({
         );
       })}
     </Svg>
+    </View>
   );
 };

@@ -109,7 +109,7 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
   return (
     <View style={styles.screenGap}>
       <View style={styles.rowBetweenStart}>
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, minWidth: 150 }}>
           <Text style={styles.pageTitle}>My farms</Text>
           <View style={styles.liveSubtitleRow}>
             <View style={[styles.dotIndicator, { backgroundColor: '#15803D' }]} />
@@ -121,7 +121,7 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
           </View>
         </View>
 
-        <View style={styles.rowGap8}>
+        <View style={[styles.rowGap8, { flexWrap: 'wrap' }]}>
           <TouchableOpacity
             onPress={() => setShowSiteGuide((v) => !v)}
             style={styles.crumbChip}
@@ -235,7 +235,7 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
               </View>
 
               <View style={styles.rowBetweenCenter}>
-                <Text style={[styles.farmTitle, { flex: 1 }]}>{farm.name}</Text>
+                <Text style={[styles.farmTitle, { flex: 1, minWidth: 0 }]}>{farm.name}</Text>
                 <TouchableOpacity
                   onPress={() => startEdit(farm)}
                   style={styles.crumbChip}
@@ -423,7 +423,7 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
     <View style={styles.screenGap}>
       <View>
         <View style={styles.rowBetweenStart}>
-          <Text style={[styles.sectionHeading, { flex: 1 }]}>{farm.name}</Text>
+          <Text style={[styles.sectionHeading, { flex: 1, minWidth: 150 }]}>{farm.name}</Text>
           <View style={[styles.pillBadge, { backgroundColor: '#DCFCE7' }]}>
             <Text style={[styles.pillBadgeText, { color: '#15803D' }]}>
               FACILITIES
@@ -498,14 +498,14 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
               style={{ gap: 6 }}
             >
               <View style={styles.rowBetweenCenter}>
-                <View style={[styles.rowGap8, { flex: 1 }]}>
+                <View style={[styles.rowGap8, { flex: 1, minWidth: 130 }]}>
                   <View
                     style={[
                       styles.dotIndicator,
                       { backgroundColor: hasAttention ? '#D97706' : '#15803D' },
                     ]}
                   />
-                  <Text style={[styles.farmTitle, { fontSize: 14.5, flex: 1 }]}>
+                  <Text style={[styles.farmTitle, { fontSize: 14.5, flex: 1, minWidth: 0 }]}>
                     {fac.name}
                   </Text>
                 </View>
@@ -701,7 +701,7 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
     <View style={styles.screenGap}>
       <View>
         <View style={styles.rowBetweenCenter}>
-          <Text style={styles.sectionHeading}>Controllers</Text>
+          <Text style={[styles.sectionHeading, { flex: 1, minWidth: 130 }]}>Controllers</Text>
           <View style={[styles.pillBadge, { backgroundColor: '#DCFCE7' }]}>
             <Text style={[styles.pillBadgeText, { color: '#15803D' }]}>
               CONTROLLERS
@@ -751,14 +751,14 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
               style={{ gap: 6 }}
             >
               <View style={styles.rowBetweenCenter}>
-                <View style={[styles.rowGap8, { flex: 1 }]}>
+                <View style={[styles.rowGap8, { flex: 1, minWidth: 130 }]}>
                   <View
                     style={[
                       styles.dotIndicator,
                       { backgroundColor: isAttn ? '#D97706' : '#15803D' },
                     ]}
                   />
-                  <Text style={[styles.farmTitle, { fontSize: 15, flex: 1 }]}>
+                  <Text style={[styles.farmTitle, { fontSize: 15, flex: 1, minWidth: 0 }]}>
                     {displayName}
                   </Text>
                 </View>
@@ -951,7 +951,7 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
                       onChangeText={setNewTaskTitle}
                       placeholder={`Add task for ${ctrl.serial}...`}
                       placeholderTextColor="#9CA3AF"
-                      style={[styles.textInput, { flex: 1 }]}
+                      style={[styles.textInput, { flex: 1, minWidth: 140 }]}
                     />
                     <TouchableOpacity
                       style={styles.smallPulseBtn}
@@ -1060,7 +1060,7 @@ export const AddFarmView: React.FC<AddFarmViewProps> = ({
     <View style={styles.screenGap}>
       <View>
         <View style={styles.rowBetweenCenter}>
-          <Text style={styles.sectionHeading}>Add Farm or Place</Text>
+          <Text style={[styles.sectionHeading, { flex: 1, minWidth: 140 }]}>Add Farm or Place</Text>
           <View style={[styles.pillBadge, { backgroundColor: '#DCFCE7' }]}>
             <Text style={[styles.pillBadgeText, { color: '#15803D' }]}>
               NEW FARM / PLACE
@@ -1201,7 +1201,7 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
     <View style={styles.screenGap}>
       <View>
         <View style={styles.rowBetweenCenter}>
-          <Text style={styles.sectionHeading}>Pair IntelliLink or Scan QR</Text>
+          <Text style={[styles.sectionHeading, { flex: 1, minWidth: 140 }]}>Pair IntelliLink or Scan QR</Text>
           <View style={[styles.pillBadge, { backgroundColor: '#DCFCE7' }]}>
             <Text style={[styles.pillBadgeText, { color: '#15803D' }]}>
               INTELLILINK QR
