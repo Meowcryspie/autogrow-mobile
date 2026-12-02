@@ -502,13 +502,24 @@ export function useMobileTelemetry() {
   );
 
   // ==================== FACILITY CRUD & RENAME ====================
+  const parseCropList = (raw?: string): string[] =>
+    Array.from(
+      new Set(
+        (raw || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean)
+      )
+    );
+
   const addFacility = useCallback(
     (
       farmId: string,
       input: AddFacilityInput
     ): { ok: true; facilityId: string } | { ok: false; error: string } => {
       const cleanName = input.name.trim();
-      const cleanCrop = input.crop.trim() || 'Hydroponic Greens';
+      const cropsList = parseCropList(input.crop);
+      const cleanCrop = cropsList[0] || 'Hydroponic Greens';
       if (cleanName.length < 2) {
         return { ok: false, error: 'Enter a facility name (at least 2 characters).' };
       }
@@ -522,6 +533,7 @@ export function useMobileTelemetry() {
         type: input.type,
         zone: input.zone?.trim() || 'New Bay',
         crop: cleanCrop,
+        crops: cropsList.length > 0 ? cropsList : [cleanCrop],
         metrics: {
           ec: 1.85,
           targetEc: 1.85,
@@ -535,6 +547,8 @@ export function useMobileTelemetry() {
           {
             id: ctrlSerial,
             label: 'Primary Controller',
+            crop: cleanCrop,
+            crops: cropsList.length > 0 ? cropsList : [cleanCrop],
             model: 'IntelliDose Controller',
             serial: ctrlSerial,
             intelliLinkId: farmGw.id,
@@ -594,6 +608,7 @@ export function useMobileTelemetry() {
       if (cleanName.length < 2) {
         return { ok: false, error: 'Facility name must be at least 2 characters.' };
       }
+      const cropsList = parseCropList(updates.crop);
       setFarms((prev) =>
         prev.map((f) =>
           f.id !== farmId
@@ -606,7 +621,8 @@ export function useMobileTelemetry() {
                     : {
                         ...fac,
                         name: cleanName,
-                        crop: updates.crop.trim() || fac.crop,
+                        crop: cropsList[0] || fac.crop,
+                        crops: cropsList.length > 0 ? cropsList : fac.crops,
                         zone: updates.zone.trim() || fac.zone,
                         type: updates.type || fac.type,
                       }
@@ -665,13 +681,21 @@ export function useMobileTelemetry() {
             ...farm,
             facilities: farm.facilities.map((fac) => {
               if (fac.id !== input.facilityId) return fac;
-              const assignedCrop = input.crop?.trim() || fac.crop;
+              const ctrlCrops = parseCropList(input.crop);
+              const assignedList =
+                ctrlCrops.length > 0
+                  ? ctrlCrops
+                  : fac.crops && fac.crops.length > 0
+                    ? fac.crops
+                    : fac.crop
+                      ? [fac.crop]
+                      : [];
               const nextFacCrops =
-                isGrowFacilityType(fac.type) && assignedCrop
+                isGrowFacilityType(fac.type) && assignedList.length > 0
                   ? Array.from(
                       new Set([
                         ...(fac.crops || (fac.crop ? [fac.crop] : [])),
-                        assignedCrop,
+                        ...assignedList,
                       ])
                     )
                   : fac.crops;
@@ -684,11 +708,11 @@ export function useMobileTelemetry() {
                       ? {
                           ...c,
                           label: input.label?.trim() || c.label,
-                          crop: input.crop?.trim() || c.crop || fac.crop,
+                          crop: assignedList[0] || c.crop || fac.crop,
                           crops:
-                            input.crop?.trim()
-                              ? Array.from(new Set([...(c.crops || []), input.crop.trim()]))
-                              : c.crops || fac.crops,
+                            ctrlCrops.length > 0
+                              ? Array.from(new Set([...(c.crops || []), ...ctrlCrops]))
+                              : c.crops || assignedList,
                           model: input.model,
                           intelliLinkId: input.intelliLinkId,
                           usbPort: input.usbPort,
@@ -701,8 +725,8 @@ export function useMobileTelemetry() {
               const newCtrl: AttachedController = {
                 id: newId,
                 label: input.label?.trim() || input.model,
-                crop: assignedCrop,
-                crops: assignedCrop ? [assignedCrop] : fac.crops,
+                crop: assignedList[0] || fac.crop,
+                crops: assignedList,
                 model: input.model,
                 serial: cleanSerial,
                 intelliLinkId: input.intelliLinkId,
@@ -756,7 +780,7 @@ export function useMobileTelemetry() {
       if (cleanLabel.length < 2) {
         return { ok: false, error: 'Controller name must be at least 2 characters.' };
       }
-      const cleanCrop = updates.crop?.trim();
+      const ctrlCrops = parseCropList(updates.crop);
       setFarms((prev) =>
         prev.map((farm) =>
           farm.id !== farmId
@@ -769,11 +793,11 @@ export function useMobileTelemetry() {
                     : {
                         ...fac,
                         crops:
-                          isGrowFacilityType(fac.type) && cleanCrop
+                          isGrowFacilityType(fac.type) && ctrlCrops.length > 0
                             ? Array.from(
                                 new Set([
                                   ...(fac.crops || (fac.crop ? [fac.crop] : [])),
-                                  cleanCrop,
+                                  ...ctrlCrops,
                                 ])
                               )
                             : fac.crops,
@@ -783,10 +807,14 @@ export function useMobileTelemetry() {
                             : {
                                 ...c,
                                 label: cleanLabel,
-                                crop: cleanCrop ?? c.crop,
-                                crops: cleanCrop
-                                  ? Array.from(new Set([...(c.crops || []), cleanCrop]))
-                                  : c.crops,
+                                crop:
+                                  updates.crop !== undefined
+                                    ? ctrlCrops[0] || c.crop
+                                    : c.crop,
+                                crops:
+                                  updates.crop !== undefined && ctrlCrops.length > 0
+                                    ? ctrlCrops
+                                    : c.crops,
                                 usbPort: updates.usbPort || c.usbPort,
                                 intelliLinkId: updates.intelliLinkId || c.intelliLinkId,
                               }

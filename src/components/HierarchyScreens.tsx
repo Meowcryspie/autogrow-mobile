@@ -414,7 +414,9 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
     }
     setEditingFacId(fac.id);
     setDraftFacName(fac.name);
-    setDraftFacCrop(fac.crop);
+    setDraftFacCrop(
+      fac.crops && fac.crops.length > 0 ? fac.crops.join(', ') : fac.crop
+    );
     setDraftFacZone(fac.zone);
   };
 
@@ -492,11 +494,13 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
               </TouchableOpacity>
             ))}
           </View>
-          <Text style={[styles.inputLabel, { marginTop: 8 }]}>Crop / Usage</Text>
+          <Text style={[styles.inputLabel, { marginTop: 8 }]}>
+            Crop(s) / Usage (Comma-separated for multiple crops)
+          </Text>
           <TextInput
             value={facCrop}
             onChangeText={setFacCrop}
-            placeholder="e.g. Sweet Basil"
+            placeholder="e.g. Sweet Basil, Butter Lettuce"
             placeholderTextColor="#9CA3AF"
             style={styles.textInput}
           />
@@ -514,6 +518,11 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
         const attnCountFac = fac.controllers.filter(
           (c) => c.status === 'ATTENTION' || c.alarmConfigured === false
         ).length;
+        const gwCountFac = new Set(
+          fac.controllers.map((c) => c.intelliLinkId).filter(Boolean)
+        ).size;
+        const facCropsLabel =
+          fac.crops && fac.crops.length > 0 ? fac.crops.join(', ') : fac.crop;
         const hasAttention = attnCountFac > 0;
         const isEditing = editingFacId === fac.id;
         return (
@@ -556,7 +565,7 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
               </View>
 
               <Text style={styles.mutedSmall}>
-                {FACILITY_TYPE_LABELS[fac.type]} · {fac.zone} · {fac.crop}
+                {FACILITY_TYPE_LABELS[fac.type]} · {fac.zone} · {facCropsLabel}
               </Text>
 
               <View style={styles.farmCardFooter}>
@@ -574,7 +583,7 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
 
                 <View style={styles.drillBadge}>
                   <Text style={styles.drillBadgeText}>
-                    {fac.controllers.length} Ctrl
+                    {gwCountFac} IntelliLink · {fac.controllers.length} Ctrl
                   </Text>
                   <ChevronRight size={12} color="#34D399" />
                 </View>
@@ -591,7 +600,7 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
                   gap: 6,
                 }}
               >
-                <Text style={styles.inputLabel}>Rename Facility / Edit Zone</Text>
+                <Text style={styles.inputLabel}>Rename Facility / Edit Zone & Crops</Text>
                 <TextInput
                   value={draftFacName}
                   onChangeText={setDraftFacName}
@@ -607,7 +616,7 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
                 <TextInput
                   value={draftFacCrop}
                   onChangeText={setDraftFacCrop}
-                  placeholder="Crop"
+                  placeholder="Crop(s) (comma-separated for multiple)"
                   style={styles.textInput}
                 />
                 {editFacErr && <Text style={styles.errorText}>{editFacErr}</Text>}
@@ -826,11 +835,19 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
               <Text style={styles.monoSmall}>
                 {ctrl.model} · {ctrl.serial} · {ctrl.intelliLinkId} ({ctrl.usbPort})
               </Text>
-              {isGrowFacilityType(facility.type) && (ctrl.crop || facility.crop) && (
-                <Text style={[styles.mutedSmall, { color: '#15803D', fontWeight: '700' }]}>
-                  Crop: {ctrl.crop || facility.crop} · EC {facility.metrics.ec.toFixed(2)} · pH {facility.metrics.ph.toFixed(2)}
-                </Text>
-              )}
+              {isGrowFacilityType(facility.type) && (() => {
+                const ctrlCropList =
+                  ctrl.crops && ctrl.crops.length > 0
+                    ? ctrl.crops
+                    : [ctrl.crop || facility.crop].filter(Boolean);
+                if (ctrlCropList.length === 0) return null;
+                return (
+                  <Text style={[styles.mutedSmall, { color: '#15803D', fontWeight: '700' }]}>
+                    {ctrlCropList.length > 1 ? 'Crops' : 'Crop'}: {ctrlCropList.join(', ')} · EC{' '}
+                    {facility.metrics.ec.toFixed(2)} · pH {facility.metrics.ph.toFixed(2)}
+                  </Text>
+                );
+              })()}
               {isUnconfigured && (
                 <Text style={{ fontSize: 11, fontWeight: '700', color: '#B45309' }}>
                   Alarm not set · Open Controls to set alarm thresholds
@@ -840,7 +857,15 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
 
             <View style={styles.farmCardFooter}>
               <TouchableOpacity
-                onPress={() => startEdit(ctrl.id, displayName, ctrl.crop || facility.crop)}
+                onPress={() =>
+                  startEdit(
+                    ctrl.id,
+                    displayName,
+                    ctrl.crops && ctrl.crops.length > 0
+                      ? ctrl.crops.join(', ')
+                      : ctrl.crop || facility.crop
+                  )
+                }
                 style={styles.crumbChip}
               >
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
@@ -1045,11 +1070,46 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
                 />
                 {isGrowFacilityType(facility.type) && (
                   <>
-                    <Text style={styles.inputLabel}>Assigned Crop (Feeds Yield Calculator)</Text>
+                    <Text style={styles.inputLabel}>
+                      Assigned Crop(s) (1 or Many · Comma-separated)
+                    </Text>
+                    {facility.crops && facility.crops.length > 0 && (
+                      <View style={styles.presetRow}>
+                        {facility.crops.map((cName) => {
+                          const selected = draftCrop
+                            .split(',')
+                            .map((s) => s.trim().toLowerCase())
+                            .includes(cName.toLowerCase());
+                          return (
+                            <TouchableOpacity
+                              key={cName}
+                              style={[styles.presetBtn, selected && styles.presetBtnActive]}
+                              onPress={() => {
+                                const parts = draftCrop
+                                  .split(',')
+                                  .map((s) => s.trim())
+                                  .filter(Boolean);
+                                const exists = parts.some(
+                                  (p) => p.toLowerCase() === cName.toLowerCase()
+                                );
+                                const next = exists
+                                  ? parts.filter((p) => p.toLowerCase() !== cName.toLowerCase())
+                                  : [...parts, cName];
+                                setDraftCrop(next.join(', '));
+                              }}
+                            >
+                              <Text style={[styles.presetText, selected && styles.presetTextActive]}>
+                                {cName.split('(')[0].trim()}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    )}
                     <TextInput
                       value={draftCrop}
                       onChangeText={setDraftCrop}
-                      placeholder="e.g. Sweet Basil (Genovese)"
+                      placeholder="e.g. Sweet Basil (Genovese), Crisphead Lettuce"
                       style={styles.textInput}
                     />
                   </>
@@ -1221,7 +1281,13 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
   const [qrInput, setQrInput] = useState('');
   const [qrFeedback, setQrFeedback] = useState<string | null>(null);
   const [label, setLabel] = useState('');
-  const [crop, setCrop] = useState(isGrowFacilityType(facility.type) ? facility.crop : '');
+  const [crop, setCrop] = useState(
+    isGrowFacilityType(facility.type)
+      ? facility.crops && facility.crops.length > 0
+        ? facility.crops.join(', ')
+        : facility.crop
+      : ''
+  );
   const [model, setModel] = useState<ControllerModel>('IntelliDose Controller');
   const [serial, setSerial] = useState('ID-7104-NZ');
   const [intelliLinkId, setIntelliLinkId] = useState(defaultGw.id);
@@ -1391,18 +1457,35 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
 
         {isGrowFacilityType(facility.type) && (
           <View style={{ marginTop: 10, gap: 6 }}>
-            <Text style={styles.inputLabel}>5. Assigned Crop (Auto-fills Yield Calculator)</Text>
+            <Text style={styles.inputLabel}>
+              5. Assigned Crop(s) (Tap to toggle 1 or multiple crops for Yield)
+            </Text>
             {facility.crops && facility.crops.length > 0 && (
               <View style={styles.presetRow}>
                 {facility.crops.map((cName) => {
-                  const active = cName === crop;
+                  const selected = crop
+                    .split(',')
+                    .map((s) => s.trim().toLowerCase())
+                    .includes(cName.toLowerCase());
                   return (
                     <TouchableOpacity
                       key={cName}
-                      style={[styles.presetBtn, active && styles.presetBtnActive]}
-                      onPress={() => setCrop(cName)}
+                      style={[styles.presetBtn, selected && styles.presetBtnActive]}
+                      onPress={() => {
+                        const parts = crop
+                          .split(',')
+                          .map((s) => s.trim())
+                          .filter(Boolean);
+                        const exists = parts.some(
+                          (p) => p.toLowerCase() === cName.toLowerCase()
+                        );
+                        const next = exists
+                          ? parts.filter((p) => p.toLowerCase() !== cName.toLowerCase())
+                          : [...parts, cName];
+                        setCrop(next.join(', '));
+                      }}
                     >
-                      <Text style={[styles.presetText, active && styles.presetTextActive]}>
+                      <Text style={[styles.presetText, selected && styles.presetTextActive]}>
                         {cName.split('(')[0].trim()}
                       </Text>
                     </TouchableOpacity>
@@ -1413,7 +1496,7 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
             <TextInput
               value={crop}
               onChangeText={setCrop}
-              placeholder="e.g. Sweet Basil (Genovese)"
+              placeholder="e.g. Sweet Basil, Crisphead Lettuce (comma for multiple)"
               placeholderTextColor="#9CA3AF"
               style={styles.textInput}
             />
