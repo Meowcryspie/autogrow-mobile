@@ -84,6 +84,7 @@ export interface AttachedController {
   doseCountHour: number;
   doseCountTotal: number;
   linkMode: 'DEMO_SAFE' | 'EDGE_TLS';
+  alarmConfigured?: boolean;
   settings: ControllerSettings;
   sensors: AttachedSensor[];
 }
@@ -141,6 +142,10 @@ export interface FacilityNode {
   type: FacilityType;
   zone: string;
   crop: string;
+  tileX?: number;
+  tileY?: number;
+  wTiles?: number;
+  hTiles?: number;
   metrics: FacilityMetrics;
   controllers: AttachedController[];
 }

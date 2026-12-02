@@ -34,7 +34,7 @@ import {
   FACILITY_TYPE_LABELS,
 } from '../data/farmsSeed';
 import { parseControllerQrPayload } from '../utils/qrParser';
-import { FarmOneSvg, FarmTwoSvg } from './graphics/NativeGraphics';
+import { FarmDesignSvg } from './graphics/NativeGraphics';
 import { mobileStyles as styles } from '../styles/mobileStyles';
 
 interface FarmsHomeViewProps {
@@ -192,9 +192,17 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
           (sum, fac) => sum + fac.controllers.length,
           0
         );
-        const hasAttention = farm.facilities.some((fac) =>
-          fac.controllers.some((c) => c.status === 'ATTENTION')
+        const hasUnconfiguredAlarm = farm.facilities.some((fac) =>
+          fac.controllers.some((c) => c.alarmConfigured === false)
         );
+        const attnCtrlCount = farm.facilities.reduce(
+          (sum, fac) =>
+            sum +
+            fac.controllers.filter((c) => c.status === 'ATTENTION' || c.alarmConfigured === false)
+              .length,
+          0
+        );
+        const hasAttention = attnCtrlCount > 0;
         const growingFacs = farm.facilities.filter((f) => f.metrics.ec > 0);
         const avgEc =
           growingFacs.length > 0
@@ -204,32 +212,52 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
               ).toFixed(2)
             : '0.00';
 
+        const blueprintFacilities = farm.facilities.map((fac) => ({
+          id: fac.id,
+          type: fac.type,
+          tileX: fac.tileX,
+          tileY: fac.tileY,
+          wTiles: fac.wTiles,
+          hTiles: fac.hTiles,
+          hasAttention: fac.controllers.some(
+            (c) => c.status === 'ATTENTION' || c.alarmConfigured === false
+          ),
+        }));
+
         return (
           <View key={farm.id} style={styles.farmCard}>
+            {/* Unclickable fixed-size blueprint visual generated from Console Web design */}
+            <View pointerEvents="none" style={styles.farmArtWrap}>
+              <FarmDesignSvg facilities={blueprintFacilities} />
+            </View>
+
             <TouchableOpacity
               onPress={() => onOpenFarm(farm.id)}
               activeOpacity={0.88}
               style={{ gap: 6 }}
             >
-              <View style={styles.farmArtWrap}>
-                {farm.visualKind === 'polybay' ? <FarmTwoSvg /> : <FarmOneSvg />}
-              </View>
-
               <View style={styles.rowBetweenCenter}>
-                <View
-                  style={[
-                    styles.pillBadge,
-                    { backgroundColor: hasAttention ? '#FEF3C7' : '#DCFCE7' },
-                  ]}
-                >
-                  <Text
+                <View style={styles.rowGap8}>
+                  <View
                     style={[
-                      styles.pillBadgeText,
-                      { color: hasAttention ? '#B45309' : '#15803D' },
+                      styles.pillBadge,
+                      { backgroundColor: hasAttention ? '#FEF3C7' : '#DCFCE7' },
                     ]}
                   >
-                    {hasAttention ? '1 ATTENTION' : 'ALL ONLINE'}
-                  </Text>
+                    <Text
+                      style={[
+                        styles.pillBadgeText,
+                        { color: hasAttention ? '#B45309' : '#15803D' },
+                      ]}
+                    >
+                      {hasAttention ? `${attnCtrlCount} ATTENTION` : 'ALL ONLINE'}
+                    </Text>
+                  </View>
+                  {hasUnconfiguredAlarm && (
+                    <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#B45309' }}>
+                      Alarm not set
+                    </Text>
+                  )}
                 </View>
                 <Text style={styles.mutedSmall}>{farm.location}</Text>
               </View>
@@ -488,7 +516,9 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
       )}
 
       {farm.facilities.map((fac) => {
-        const hasAttention = fac.controllers.some((c) => c.status === 'ATTENTION');
+        const alertCount = fac.controllers.filter((c) => c.status === 'ATTENTION').length;
+        const unconfiguredCount = fac.controllers.filter((c) => c.alarmConfigured === false).length;
+        const hasAttention = alertCount > 0 || unconfiguredCount > 0;
         const isEditing = editingFacId === fac.id;
         return (
           <View key={fac.id} style={styles.listCard}>
@@ -510,10 +540,17 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
                   </Text>
                 </View>
                 <View style={styles.rowGap8}>
-                  {hasAttention && (
+                  {alertCount > 0 && (
                     <View style={[styles.pillBadge, { backgroundColor: '#FEF3C7' }]}>
                       <Text style={[styles.pillBadgeText, { color: '#B45309' }]}>
-                        {fac.controllers.filter((c) => c.status === 'ATTENTION').length} ALERT
+                        {alertCount} ALERT
+                      </Text>
+                    </View>
+                  )}
+                  {unconfiguredCount > 0 && (
+                    <View style={[styles.pillBadge, { backgroundColor: '#FEF3C7' }]}>
+                      <Text style={[styles.pillBadgeText, { color: '#B45309' }]}>
+                        ATTENTION · ALARM NOT SET
                       </Text>
                     </View>
                   )}
@@ -726,7 +763,8 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
       )}
 
       {facility.controllers.map((ctrl) => {
-        const isAttn = ctrl.status === 'ATTENTION';
+        const isUnconfigured = ctrl.alarmConfigured === false;
+        const isAttn = ctrl.status === 'ATTENTION' || isUnconfigured;
         const isSel = ctrl.id === selectedControllerId;
         const isExpanded = expandedCtrlId === ctrl.id;
         const isEditing = editingCtrlId === ctrl.id;
@@ -775,7 +813,7 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
                         { color: isAttn ? '#B45309' : '#15803D' },
                       ]}
                     >
-                      {ctrl.status}
+                      {isAttn ? 'ATTENTION' : ctrl.status}
                     </Text>
                   </View>
                   <ChevronDown
@@ -789,6 +827,11 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
               <Text style={styles.monoSmall}>
                 {ctrl.model} · {ctrl.serial} · {ctrl.intelliLinkId} ({ctrl.usbPort})
               </Text>
+              {isUnconfigured && (
+                <Text style={{ fontSize: 11, fontWeight: '700', color: '#B45309' }}>
+                  Alarm not set · Open Controls to set alarm thresholds
+                </Text>
+              )}
             </TouchableOpacity>
 
             <View style={styles.farmCardFooter}>
@@ -845,7 +888,7 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
                         </Text>
                         {ctrlGw && (
                           <Text style={styles.mutedSmall}>
-                            {ctrlGw.ipAddress} · {ctrlGw.uplink} · {ctrlGw.firmware}
+                            {ctrlGw.name} · Port {ctrl.usbPort} · {ctrlGw.firmware}
                           </Text>
                         )}
                       </View>

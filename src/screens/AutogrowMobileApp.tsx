@@ -16,12 +16,14 @@ import {
   ArrowLeft,
   Bell,
   Droplet,
+  GripVertical,
   Layers,
   Lock,
   Plus,
   QrCode,
   ShieldCheck,
   Sliders,
+  SlidersHorizontal,
   Thermometer,
   TrendingUp,
   User,
@@ -68,6 +70,7 @@ export const AutogrowMobileApp: React.FC = () => {
     operatorProfile,
     attentionCount,
     thresholdBreaches,
+    unconfiguredAlarmDevices,
     selectedFarm,
     selectedFacility,
     selectedController,
@@ -137,6 +140,13 @@ export const AutogrowMobileApp: React.FC = () => {
   const [targetEC, setTargetEC] = useState<number>(setpoint.target_ec || 1.8);
   const [lastDoseMsg, setLastDoseMsg] = useState<string>('12 mins ago');
   const [showControllerConfig, setShowControllerConfig] = useState<boolean>(false);
+  const [fabSide, setFabSide] = useState<'right' | 'left'>('right');
+  const [dockSideNotice, setDockSideNotice] = useState<string | null>(null);
+  const [showDockQuickFilter, setShowDockQuickFilter] = useState<boolean>(false);
+  const [trendsTimeframe, setTrendsTimeframe] = useState<'24H' | '7D'>('24H');
+  const [alarmsTimeframe, setAlarmsTimeframe] = useState<'24H' | '7D'>('24H');
+  const [yieldPeriod, setYieldPeriod] = useState<'Month' | 'Quarter' | 'Year'>('Month');
+  const openConfigOnEntryRef = useRef<boolean>(false);
 
   const isDeepScreen = !ROOT_TABS.includes(activeScreen);
   const previousScreen: ScreenTab =
@@ -181,12 +191,14 @@ export const AutogrowMobileApp: React.FC = () => {
   useEffect(() => {
     setShowAddFacilityForm(false);
     setShowAddHarvestForm(false);
+    setShowDockQuickFilter(false);
     scrollRef.current?.scrollTo({ y: 0, animated: false });
   }, [activeScreen]);
 
   useEffect(() => {
     setTargetEC(clampTargetEc(setpoint.target_ec || 1.8));
-    setShowControllerConfig(false);
+    setShowControllerConfig(openConfigOnEntryRef.current);
+    openConfigOnEntryRef.current = false;
   }, [setpoint.target_ec, selectedFacility.id, selectedController.id]);
 
   const [pendingPulse, setPendingPulse] = useState<{
@@ -315,7 +327,23 @@ export const AutogrowMobileApp: React.FC = () => {
   };
 
   const ctrlSettings = selectedController.settings;
-  const totalAlarmsBadge = activeAlarms.length + thresholdBreaches.length;
+  const controllerGw =
+    gateways.find((g) => g.id === selectedController.intelliLinkId) || gateways[0];
+  const totalAlarmsBadge =
+    activeAlarms.length + thresholdBreaches.length + unconfiguredAlarmDevices.length;
+
+  const flipDockSide = () => {
+    setFabSide((prev) => {
+      const next = prev === 'right' ? 'left' : 'right';
+      setDockSideNotice(
+        `Dock moved to ${next === 'left' ? 'Bottom-Left' : 'Bottom-Right'} (hold again to swap)`
+      );
+      setTimeout(() => setDockSideNotice(null), 2000);
+      return next;
+    });
+  };
+
+  const hasScreenFilter = ['trends', 'yield', 'alarms'].includes(activeScreen);
 
   const patchCtrlSettings = (patch: Partial<ControllerSettings>) => {
     updateControllerSettings(selectedFarm.id, selectedFacility.id, selectedController.id, {
@@ -393,6 +421,8 @@ export const AutogrowMobileApp: React.FC = () => {
             <TrendsHubView
               farms={farms}
               gateways={gateways}
+              timeframeOverride={trendsTimeframe}
+              onTimeframeChange={setTrendsTimeframe}
               onInspectFacility={(farmId, facilityId) => {
                 selectFarm(farmId);
                 selectFacility(facilityId);
@@ -413,6 +443,8 @@ export const AutogrowMobileApp: React.FC = () => {
               onUpdateBatch={updateYieldBatch}
               onDeleteBatch={deleteYieldBatch}
               onApplyRecipe={applyRecipeToFacility}
+              periodOverride={yieldPeriod}
+              onPeriodChange={setYieldPeriod}
             />
           )}
 
@@ -932,9 +964,40 @@ export const AutogrowMobileApp: React.FC = () => {
                     <Text style={styles.monoSmall}>
                       OUT-1: Nutrient A · OUT-2: Nutrient B · OUT-3: Acid · OUT-4: Irrigation Valve
                     </Text>
-                    <Text style={styles.monoSmall}>
+                  <Text style={styles.monoSmall}>
                       IN: {selectedController.sensors.map((s) => `${s.pin}=${s.type.toUpperCase()}`).join(' · ')}
                     </Text>
+
+                    {selectedController.alarmConfigured === false && (
+                      <View style={{ backgroundColor: '#FEF3C7', borderWidth: 1, borderColor: '#F59E0B', borderRadius: 8, padding: 8, marginTop: 4 }}>
+                        <Text style={{ fontSize: 11, fontWeight: '800', color: '#92400E' }}>
+                          Attention: Alarm thresholds are not confirmed yet on {selectedController.serial}.
+                        </Text>
+                      </View>
+                    )}
+
+                    <TouchableOpacity
+                      style={[styles.primaryEmeraldBtn, { marginTop: 6 }]}
+                      onPress={() => {
+                        patchCtrlSettings({});
+                        setPulseFeedback(`Alarm limits saved & enabled on ${selectedController.serial}`);
+                        setTimeout(() => setPulseFeedback(null), 2600);
+                      }}
+                    >
+                      <Text style={styles.primaryDarkBtnText}>Save & Enable Alarm Limits</Text>
+                    </TouchableOpacity>
+
+                    <View style={{ marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#E5E7EB', gap: 2 }}>
+                      <Text style={{ fontSize: 11, fontWeight: '800', color: '#111827' }}>
+                        Hardware & Network Config (Protected)
+                      </Text>
+                      <Text style={styles.monoSmall}>
+                        Gateway: {selectedController.intelliLinkId} · Port: {selectedController.usbPort} · IP: {controllerGw?.ipAddress || selectedController.ipAddress}
+                      </Text>
+                      <Text style={styles.mutedSmall}>
+                        Firmware: {selectedController.firmware} · Wi-Fi: {selectedController.wifiSSID}
+                      </Text>
+                    </View>
                   </View>
                 </View>
               )}
@@ -1247,19 +1310,21 @@ export const AutogrowMobileApp: React.FC = () => {
             </View>
           )}
 
-          {/* ================= TAB 4: ALARMS (ACTIVE, HISTORY & 24H/7D FILTER) ================= */}
+          {/* ================= TAB 4: ALARMS (ACTIVE, HISTORY & UNCONFIGURED ALERTS) ================= */}
           {activeScreen === 'alarms' && (
             <AlarmsView
-              farms={farms}
               activeAlarms={activeAlarms}
               thresholdBreaches={thresholdBreaches}
+              unconfiguredDevices={unconfiguredAlarmDevices}
               historicalAlarms={historicalAlarms}
+              timeframeOverride={alarmsTimeframe}
+              onTimeframeChange={setAlarmsTimeframe}
               onAcknowledgeAlarm={acknowledgeAlarm}
-              onInspectController={(farmId, facilityId, controllerId) => {
+              onInspectController={(farmId, facilityId, controllerId, openConfig) => {
+                openConfigOnEntryRef.current = Boolean(openConfig);
                 selectControllerByLocation(farmId, facilityId, controllerId);
                 navigateTo('controller_detail');
               }}
-              onUpdateControllerSettings={updateControllerSettings}
             />
           )}
 
@@ -1278,25 +1343,141 @@ export const AutogrowMobileApp: React.FC = () => {
           )}
         </ScrollView>
 
-        {/* Bottom-Right Authenticator-Style Dual Action Cluster (Back when deep + Add when page supports adding) */}
-        {(isDeepScreen || fabAddConfig) && (
-          <View style={styles.floatingCluster}>
+        {/* Dock Side-Swap Feedback Toast */}
+        {dockSideNotice && (
+          <View style={styles.floatingDockHintBanner} pointerEvents="none">
+            <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#34D399' }}>
+              {dockSideNotice}
+            </Text>
+          </View>
+        )}
+
+        {/* Quick Thumb Filter Drawer (Opened from Grouped Floating Filter Button) */}
+        {showDockQuickFilter && hasScreenFilter && (
+          <View
+            style={[
+              styles.whiteCard,
+              {
+                position: 'absolute',
+                bottom: 124,
+                right: fabSide === 'right' ? 14 : undefined,
+                left: fabSide === 'left' ? 14 : undefined,
+                width: 240,
+                padding: 10,
+                borderColor: '#15803D',
+                zIndex: 24,
+              },
+            ]}
+          >
+            <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#111827', marginBottom: 6 }}>
+              Quick Filter ({SCREEN_LABELS[activeScreen]})
+            </Text>
+            {activeScreen === 'trends' && (
+              <View style={styles.actionPairRow}>
+                {(['24H', '7D'] as const).map((tf) => (
+                  <TouchableOpacity
+                    key={tf}
+                    onPress={() => setTrendsTimeframe(tf)}
+                    style={[styles.presetBtn, trendsTimeframe === tf && styles.presetBtnActive]}
+                  >
+                    <Text style={[styles.presetText, trendsTimeframe === tf && styles.presetTextActive]}>
+                      {tf}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
+            {activeScreen === 'yield' && (
+              <View style={styles.presetRow}>
+                {(['Month', 'Quarter', 'Year'] as const).map((p) => (
+                  <TouchableOpacity
+                    key={p}
+                    onPress={() => setYieldPeriod(p)}
+                    style={[styles.presetBtn, yieldPeriod === p && styles.presetBtnActive]}
+                  >
+                    <Text style={[styles.presetText, yieldPeriod === p && styles.presetTextActive]}>
+                      {p}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
+            {activeScreen === 'alarms' && (
+              <View style={styles.actionPairRow}>
+                {(['24H', '7D'] as const).map((tf) => (
+                  <TouchableOpacity
+                    key={tf}
+                    onPress={() => setAlarmsTimeframe(tf)}
+                    style={[styles.presetBtn, alarmsTimeframe === tf && styles.presetBtnActive]}
+                  >
+                    <Text style={[styles.presetText, alarmsTimeframe === tf && styles.presetTextActive]}>
+                      {tf}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            )}
+          </View>
+        )}
+
+        {/* Grouped Floating Dock (Filter + Back + Add/QR together · Long-press anywhere on dock to move Left/Right) */}
+        {(isDeepScreen || fabAddConfig || hasScreenFilter) && (
+          <View
+            testID="floating-dock"
+            style={[
+              styles.floatingCluster,
+              fabSide === 'left' && styles.floatingClusterLeft,
+            ]}
+          >
+            <TouchableOpacity
+              testID="floating-dock-grip"
+              accessibilityLabel="Long press to move floating dock left or right"
+              onLongPress={flipDockSide}
+              delayLongPress={400}
+              activeOpacity={0.85}
+              style={{ paddingHorizontal: 2, paddingVertical: 6, justifyContent: 'center' }}
+            >
+              <GripVertical size={14} color="#94A3B8" />
+            </TouchableOpacity>
+
             {isDeepScreen && (
               <TouchableOpacity
                 testID="floating-back-btn"
                 accessibilityLabel={`Back to ${SCREEN_LABELS[previousScreen]}`}
                 onPress={goBack}
+                onLongPress={flipDockSide}
+                delayLongPress={400}
                 activeOpacity={0.85}
                 style={styles.floatingBackPill}
               >
-                <ArrowLeft size={22} color="#34D399" />
+                <ArrowLeft size={20} color="#34D399" />
               </TouchableOpacity>
             )}
+
+            {hasScreenFilter && (
+              <TouchableOpacity
+                testID="floating-filter-btn"
+                accessibilityLabel="Filter view"
+                onPress={() => setShowDockQuickFilter((v) => !v)}
+                onLongPress={flipDockSide}
+                delayLongPress={400}
+                activeOpacity={0.85}
+                style={[
+                  styles.floatingFilterBtn,
+                  showDockQuickFilter && styles.floatingFilterBtnActive,
+                ]}
+              >
+                <SlidersHorizontal size={18} color="#FFFFFF" />
+              </TouchableOpacity>
+            )}
+
             {fabAddConfig && (
               <TouchableOpacity
                 testID="floating-add-btn"
                 accessibilityLabel={fabAddConfig.label}
                 onPress={fabAddConfig.onPress}
+                onLongPress={flipDockSide}
+                delayLongPress={400}
                 activeOpacity={0.85}
                 style={[
                   styles.floatingAddBtn,
@@ -1304,11 +1485,11 @@ export const AutogrowMobileApp: React.FC = () => {
                 ]}
               >
                 {fabAddConfig.open ? (
-                  <X size={21} color="#FFFFFF" />
+                  <X size={20} color="#FFFFFF" />
                 ) : activeScreen === 'controllers' ? (
-                  <QrCode size={21} color="#FFFFFF" />
+                  <QrCode size={19} color="#FFFFFF" />
                 ) : (
-                  <Plus size={22} color="#FFFFFF" />
+                  <Plus size={20} color="#FFFFFF" />
                 )}
               </TouchableOpacity>
             )}

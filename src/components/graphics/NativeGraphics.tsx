@@ -264,6 +264,9 @@ interface TrendSparkChartSvgProps {
   strokeColor: string;
   bandColor: string;
   labels: string[];
+  decimals?: number;
+  unit?: string;
+  showAllDots?: boolean;
 }
 
 export const TrendSparkChartSvg: React.FC<TrendSparkChartSvgProps> = ({
@@ -273,13 +276,16 @@ export const TrendSparkChartSvg: React.FC<TrendSparkChartSvgProps> = ({
   strokeColor,
   bandColor,
   labels,
+  decimals = 2,
+  unit = '',
+  showAllDots = false,
 }) => {
-  const w = 310;
-  const h = 88;
-  const padL = 8;
-  const padR = 8;
-  const padT = 10;
-  const padB = 18;
+  const w = 324;
+  const h = 132;
+  const padL = 36;
+  const padR = 14;
+  const padT = 18;
+  const padB = 22;
   const plotW = w - padL - padR;
   const plotH = h - padT - padB;
 
@@ -287,13 +293,14 @@ export const TrendSparkChartSvg: React.FC<TrendSparkChartSvgProps> = ({
   const rawMin = Math.min(...allVals);
   const rawMax = Math.max(...allVals);
   const span = Math.max(0.2, rawMax - rawMin);
-  const yMin = rawMin - span * 0.15;
-  const yMax = rawMax + span * 0.15;
+  const yMin = rawMin - span * 0.2;
+  const yMax = rawMax + span * 0.2;
+  const yMid = (yMin + yMax) / 2;
 
   const toY = (v: number) =>
     padT + plotH - ((v - yMin) / Math.max(0.01, yMax - yMin)) * plotH;
   const toX = (idx: number) =>
-    padL + (idx / Math.max(1, values.length - 1)) * plotW;
+    padL + (values.length <= 1 ? plotW / 2 : (idx / (values.length - 1)) * plotW);
 
   const bandTop = toY(safeMax);
   const bandBot = toY(safeMin);
@@ -301,42 +308,208 @@ export const TrendSparkChartSvg: React.FC<TrendSparkChartSvgProps> = ({
     .map((v, i) => `${i === 0 ? 'M' : 'L'} ${toX(i).toFixed(1)} ${toY(v).toFixed(1)}`)
     .join(' ');
 
-  const lastX = toX(values.length - 1);
-  const lastY = toY(values[values.length - 1] ?? safeMin);
-
   return (
     <View style={{ width: '100%', aspectRatio: w / h }}>
       <Svg viewBox={`0 0 ${w} ${h}`} width="100%" height="100%" preserveAspectRatio="xMidYMid meet">
-      <Rect
-        x={padL}
-        y={bandTop}
-        width={plotW}
-        height={Math.max(4, bandBot - bandTop)}
-        rx={4}
-        fill={bandColor}
-        opacity={0.45}
-      />
-      <Line x1={padL} y1={bandTop} x2={w - padR} y2={bandTop} stroke={strokeColor} strokeWidth={0.7} strokeDasharray="3 3" opacity={0.45} />
-      <Line x1={padL} y1={bandBot} x2={w - padR} y2={bandBot} stroke={strokeColor} strokeWidth={0.7} strokeDasharray="3 3" opacity={0.45} />
-      <Path d={lineD} fill="none" stroke={strokeColor} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" />
-      <Ellipse cx={lastX} cy={lastY} rx={4} ry={4} fill={strokeColor} />
-      {labels.map((lbl, idx) => {
-        const lx = padL + (idx / Math.max(1, labels.length - 1)) * plotW;
-        return (
-          <SvgText
-            key={`${lbl}-${idx}`}
-            x={lx}
-            y={h - 3}
-            fontSize={9}
-            fontWeight="600"
-            fill="#94A3B8"
-            textAnchor={idx === 0 ? 'start' : idx === labels.length - 1 ? 'end' : 'middle'}
-          >
-            {lbl}
-          </SvgText>
-        );
-      })}
-    </Svg>
+        {/* Y-Axis baseline & grid */}
+        <Line x1={padL} y1={padT} x2={padL} y2={padT + plotH} stroke="#CBD5E1" strokeWidth={0.8} />
+        <Line x1={padL} y1={padT + plotH} x2={w - padR} y2={padT + plotH} stroke="#CBD5E1" strokeWidth={0.8} />
+        <Line x1={padL} y1={toY(yMid)} x2={w - padR} y2={toY(yMid)} stroke="#F1F5F9" strokeWidth={0.8} />
+
+        {/* Y-axis min / mid / max labels */}
+        <SvgText x={padL - 4} y={padT + 4} fontSize={8.5} fontWeight="700" fill="#64748B" textAnchor="end">
+          {yMax.toFixed(decimals)}
+        </SvgText>
+        <SvgText x={padL - 4} y={toY(yMid) + 3} fontSize={8} fontWeight="600" fill="#94A3B8" textAnchor="end">
+          {yMid.toFixed(decimals)}
+        </SvgText>
+        <SvgText x={padL - 4} y={padT + plotH} fontSize={8.5} fontWeight="700" fill="#64748B" textAnchor="end">
+          {yMin.toFixed(decimals)}
+        </SvgText>
+
+        {/* Safe Target Band + Numeric Threshold Labels */}
+        <Rect
+          x={padL}
+          y={bandTop}
+          width={plotW}
+          height={Math.max(4, bandBot - bandTop)}
+          rx={3}
+          fill={bandColor}
+          opacity={0.45}
+        />
+        <Line x1={padL} y1={bandTop} x2={w - padR} y2={bandTop} stroke={strokeColor} strokeWidth={0.9} strokeDasharray="3 3" opacity={0.65} />
+        <Line x1={padL} y1={bandBot} x2={w - padR} y2={bandBot} stroke={strokeColor} strokeWidth={0.9} strokeDasharray="3 3" opacity={0.65} />
+        <SvgText x={w - padR} y={Math.max(9, bandTop - 3)} fontSize={8} fontWeight="800" fill={strokeColor} textAnchor="end">
+          {`Max ${safeMax.toFixed(decimals)}${unit ? ` ${unit}` : ''}`}
+        </SvgText>
+        <SvgText x={w - padR} y={Math.min(padT + plotH - 2, bandBot + 9)} fontSize={8} fontWeight="800" fill={strokeColor} textAnchor="end">
+          {`Min ${safeMin.toFixed(decimals)}${unit ? ` ${unit}` : ''}`}
+        </SvgText>
+
+        {/* Line Series */}
+        <Path d={lineD} fill="none" stroke={strokeColor} strokeWidth={2.3} strokeLinecap="round" strokeLinejoin="round" />
+
+        {/* Data Dots + Smart Value Labels (all out-of-target + latest dot, or all points when compact <= 5 pts) */}
+        {values.map((v, idx) => {
+          const cx = toX(idx);
+          const cy = toY(v);
+          const isOut = v < safeMin - 0.001 || v > safeMax + 0.001;
+          const isLast = idx === values.length - 1;
+          const dotColor = isOut ? '#DC2626' : strokeColor;
+          const shouldLabel = showAllDots || values.length <= 5 || isOut || isLast;
+          const placeAbove = idx % 2 === 0 ? cy > padT + 14 : cy > padT + plotH - 18;
+          const lblY = placeAbove ? Math.max(10, cy - 7) : Math.min(padT + plotH - 2, cy + 12);
+          return (
+            <G key={`pt-${idx}`}>
+              {isOut && <Ellipse cx={cx} cy={cy} rx={6.2} ry={6.2} fill="#FEE2E2" />}
+              <Ellipse cx={cx} cy={cy} rx={isOut || isLast ? 4 : 3.2} ry={isOut || isLast ? 4 : 3.2} fill={dotColor} stroke="#FFFFFF" strokeWidth={1.2} />
+              {shouldLabel && (
+                <SvgText
+                  x={idx === values.length - 1 ? Math.min(w - padR - 2, cx) : idx === 0 ? Math.max(padL + 2, cx) : cx}
+                  y={lblY}
+                  fontSize={isOut ? 8.8 : 8.2}
+                  fontWeight={isOut || isLast ? '800' : '700'}
+                  fill={isOut ? '#DC2626' : '#0F172A'}
+                  textAnchor={idx === values.length - 1 ? 'end' : idx === 0 ? 'start' : 'middle'}
+                >
+                  {v.toFixed(decimals)}
+                </SvgText>
+              )}
+            </G>
+          );
+        })}
+
+        {/* X-Axis Time Labels */}
+        {labels.map((lbl, idx) => {
+          const lx = padL + (labels.length <= 1 ? plotW / 2 : (idx / (labels.length - 1)) * plotW);
+          return (
+            <SvgText
+              key={`${lbl}-${idx}`}
+              x={lx}
+              y={h - 5}
+              fontSize={8.8}
+              fontWeight="700"
+              fill="#64748B"
+              textAnchor={idx === 0 ? 'start' : idx === labels.length - 1 ? 'end' : 'middle'}
+            >
+              {lbl}
+            </SvgText>
+          );
+        })}
+      </Svg>
+    </View>
+  );
+};
+
+export interface FarmDesignBlueprintFacility {
+  id: string;
+  type: string;
+  tileX?: number;
+  tileY?: number;
+  wTiles?: number;
+  hTiles?: number;
+  hasAttention?: boolean;
+}
+
+export const FarmDesignSvg: React.FC<{ facilities: FarmDesignBlueprintFacility[] }> = ({
+  facilities,
+}) => {
+  const w = 320;
+  const h = 132;
+  const normalized = facilities.map((fac, idx) => ({
+    id: fac.id,
+    type: fac.type,
+    x: fac.tileX ?? (idx % 3) * 5 + 1,
+    y: fac.tileY ?? Math.floor(idx / 3) * 4 + 1,
+    wt: fac.wTiles ?? 4,
+    ht: fac.hTiles ?? 3,
+    hasAttention: Boolean(fac.hasAttention),
+  }));
+
+  const minX = normalized.length > 0 ? Math.min(...normalized.map((n) => n.x)) : 0;
+  const minY = normalized.length > 0 ? Math.min(...normalized.map((n) => n.y)) : 0;
+  const maxX = normalized.length > 0 ? Math.max(...normalized.map((n) => n.x + n.wt)) : 12;
+  const maxY = normalized.length > 0 ? Math.max(...normalized.map((n) => n.y + n.ht)) : 8;
+
+  const spanX = Math.max(4, maxX - minX);
+  const spanY = Math.max(4, maxY - minY);
+  const padX = 18;
+  const padY = 14;
+  const scale = Math.min((w - padX * 2) / spanX, (h - padY * 2) / spanY);
+  const offsetX = (w - spanX * scale) / 2;
+  const offsetY = (h - spanY * scale) / 2;
+
+  return (
+    <View style={{ width: '100%', height: '100%' }}>
+      <Svg viewBox={`0 0 ${w} ${h}`} width="100%" height="100%" preserveAspectRatio="xMidYMid meet">
+        <Rect x={0} y={0} width={w} height={h} fill="#0F172A" />
+        {/* CAD Site Grid Hairlines */}
+        {[0.2, 0.4, 0.6, 0.8].map((r) => (
+          <Line key={`gx-${r}`} x1={w * r} y1={0} x2={w * r} y2={h} stroke="#1E293B" strokeWidth={0.8} />
+        ))}
+        {[0.25, 0.5, 0.75].map((r) => (
+          <Line key={`gy-${r}`} x1={0} y1={h * r} x2={w} y2={h * r} stroke="#1E293B" strokeWidth={0.8} />
+        ))}
+
+        {normalized.map((item) => {
+          const rx = offsetX + (item.x - minX) * scale;
+          const ry = offsetY + (item.y - minY) * scale;
+          const rw = Math.max(12, item.wt * scale - 2);
+          const rh = Math.max(10, item.ht * scale - 2);
+          const stroke = item.hasAttention ? '#F59E0B' : '#34D399';
+
+          if (item.type === 'silos' || item.type === 'water_tank') {
+            const cy = ry + rh / 2;
+            const rTank = Math.min(rw / 4.4, rh / 2.3);
+            return (
+              <G key={item.id}>
+                <Rect x={rx} y={ry} width={rw} height={rh} rx={4} fill="#1E293B" stroke={item.hasAttention ? '#F59E0B' : '#38BDF8'} strokeWidth={1.1} />
+                <Ellipse cx={rx + rw * 0.33} cy={cy} rx={rTank} ry={rTank} fill="#0EA5E9" stroke="#BAE6FD" strokeWidth={0.9} />
+                <Ellipse cx={rx + rw * 0.68} cy={cy} rx={rTank} ry={rTank} fill="#0284C7" stroke="#BAE6FD" strokeWidth={0.9} />
+              </G>
+            );
+          }
+
+          if (item.type === 'beds') {
+            return (
+              <G key={item.id}>
+                <Rect x={rx} y={ry} width={rw} height={rh} rx={3} fill="#143322" stroke={item.hasAttention ? '#F59E0B' : '#4ADE80'} strokeWidth={1.1} />
+                {[0.28, 0.5, 0.72].map((f) => (
+                  <Line key={f} x1={rx + 3} y1={ry + rh * f} x2={rx + rw - 3} y2={ry + rh * f} stroke="#4ADE80" strokeWidth={1.2} opacity={0.8} />
+                ))}
+              </G>
+            );
+          }
+
+          if (item.type === 'headhouse') {
+            return (
+              <G key={item.id}>
+                <Rect x={rx} y={ry} width={rw} height={rh} rx={3} fill="#334155" stroke={item.hasAttention ? '#F59E0B' : '#94A3B8'} strokeWidth={1.2} />
+                <Line x1={rx + 4} y1={ry + 4} x2={rx + rw - 4} y2={ry + rh - 4} stroke="#64748B" strokeWidth={0.8} />
+              </G>
+            );
+          }
+
+          if (item.type === 'polyhouse') {
+            return (
+              <G key={item.id}>
+                <Rect x={rx} y={ry} width={rw} height={rh} rx={6} fill="#164E63" stroke={item.hasAttention ? '#F59E0B' : '#38BDF8'} strokeWidth={1.2} />
+                {[0.25, 0.5, 0.75].map((f) => (
+                  <Line key={f} x1={rx + rw * f} y1={ry + 2} x2={rx + rw * f} y2={ry + rh - 2} stroke="#7DD3FC" strokeWidth={0.8} opacity={0.75} />
+                ))}
+              </G>
+            );
+          }
+
+          return (
+            <G key={item.id}>
+              <Rect x={rx} y={ry} width={rw} height={rh} rx={3} fill="#14532D" stroke={stroke} strokeWidth={1.2} />
+              <Line x1={rx + 2} y1={ry + rh * 0.5} x2={rx + rw - 2} y2={ry + rh * 0.5} stroke="#A7F3D0" strokeWidth={1.1} />
+              <Line x1={rx + rw * 0.5} y1={ry + 2} x2={rx + rw * 0.5} y2={ry + rh - 2} stroke="#6EE7B7" strokeWidth={0.8} opacity={0.5} />
+            </G>
+          );
+        })}
+      </Svg>
     </View>
   );
 };

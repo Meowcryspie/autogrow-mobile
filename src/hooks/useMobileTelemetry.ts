@@ -100,6 +100,16 @@ export interface DerivedThresholdBreach {
   reason: string;
 }
 
+export interface UnconfiguredAlarmDevice {
+  farmId: string;
+  farmName: string;
+  facilityId: string;
+  facilityName: string;
+  controllerId: string;
+  controllerName: string;
+  controllerSerial: string;
+}
+
 function deriveControllerMetrics(
   facility: FacilityNode,
   controller: AttachedController
@@ -233,7 +243,34 @@ export function useMobileTelemetry() {
     return ecBreach || phBreach || tempBreach;
   }, [selectedController, metrics.ec, metrics.ph, metrics.temp_water]);
 
-  const attentionCount = thresholdBreaches.length;
+  const unconfiguredAlarmDevices = useMemo<UnconfiguredAlarmDevice[]>(() => {
+    const out: UnconfiguredAlarmDevice[] = [];
+    for (const farm of farms) {
+      for (const fac of farm.facilities) {
+        for (const ctrl of fac.controllers) {
+          if (ctrl.alarmConfigured === false) {
+            out.push({
+              farmId: farm.id,
+              farmName: farm.name,
+              facilityId: fac.id,
+              facilityName: fac.name,
+              controllerId: ctrl.id,
+              controllerName: ctrl.label || ctrl.model,
+              controllerSerial: ctrl.serial,
+            });
+          }
+        }
+      }
+    }
+    return out;
+  }, [farms]);
+
+  const attentionCount = useMemo(() => {
+    const ids = new Set<string>();
+    thresholdBreaches.forEach((b) => ids.add(b.controllerId));
+    unconfiguredAlarmDevices.forEach((u) => ids.add(u.controllerId));
+    return ids.size;
+  }, [thresholdBreaches, unconfiguredAlarmDevices]);
 
   const setpoint: ZoneSetpoint = useMemo(
     () => ({
@@ -332,6 +369,10 @@ export function useMobileTelemetry() {
         type: input.template === 'starter' ? 'greenhouse' : 'headhouse',
         zone: 'Zone 01',
         crop: cleanCrop,
+        tileX: 1,
+        tileY: 1,
+        wTiles: 5,
+        hTiles: 3,
         metrics: {
           ec: 1.9,
           targetEc: 1.9,
@@ -358,6 +399,7 @@ export function useMobileTelemetry() {
             doseCountHour: 14,
             doseCountTotal: 80,
             linkMode: 'DEMO_SAFE',
+            alarmConfigured: true,
             settings: { ...DEFAULT_CONTROLLER_SETTINGS },
             sensors: buildAutoDiscoveredSensors(
               ctrlSerial,
@@ -470,7 +512,7 @@ export function useMobileTelemetry() {
       const idSuffix = Date.now().toString().slice(-4);
       const ctrlSerial = `ID-${idSuffix}-MY`;
       const farmGw = gateways.find((g) => g.farmId === farmId) || gateways[0];
-      const newFacility: FacilityNode = {
+      const newFacilityBase: Omit<FacilityNode, 'tileX' | 'tileY' | 'wTiles' | 'hTiles'> = {
         id: `fac-${idSuffix}`,
         name: cleanName,
         type: input.type,
@@ -501,6 +543,7 @@ export function useMobileTelemetry() {
             doseCountHour: 10,
             doseCountTotal: 40,
             linkMode: 'DEMO_SAFE',
+            alarmConfigured: true,
             settings: { ...DEFAULT_CONTROLLER_SETTINGS },
             sensors: buildAutoDiscoveredSensors(
               ctrlSerial,
@@ -516,14 +559,23 @@ export function useMobileTelemetry() {
       };
 
       setFarms((prev) =>
-        prev.map((farm) =>
-          farm.id === farmId ? { ...farm, facilities: [...farm.facilities, newFacility] } : farm
-        )
+        prev.map((farm) => {
+          if (farm.id !== farmId) return farm;
+          const idx = farm.facilities.length;
+          const placedFacility: FacilityNode = {
+            ...newFacilityBase,
+            tileX: (idx % 2) * 5 + 1,
+            tileY: Math.floor(idx / 2) * 4 + 1,
+            wTiles: 4,
+            hTiles: 3,
+          };
+          return { ...farm, facilities: [...farm.facilities, placedFacility] };
+        })
       );
       setSelectedFarmId(farmId);
-      setSelectedFacilityId(newFacility.id);
+      setSelectedFacilityId(newFacilityBase.id);
       setSelectedControllerId(ctrlSerial);
-      return { ok: true, facilityId: newFacility.id };
+      return { ok: true, facilityId: newFacilityBase.id };
     },
     [gateways]
   );
@@ -641,6 +693,7 @@ export function useMobileTelemetry() {
                 doseCountHour: 0,
                 doseCountTotal: 0,
                 linkMode: connectionMode === 'CONNECTED' ? 'EDGE_TLS' : 'DEMO_SAFE',
+                alarmConfigured: false,
                 settings: { ...DEFAULT_CONTROLLER_SETTINGS },
                 sensors: buildAutoDiscoveredSensors(
                   newId,
@@ -836,6 +889,7 @@ export function useMobileTelemetry() {
                   return {
                     ...ctrl,
                     status: stillOut ? 'ATTENTION' : 'ONLINE',
+                    alarmConfigured: true,
                     settings: nextSettings,
                   };
                 }),
@@ -1280,6 +1334,7 @@ export function useMobileTelemetry() {
     operatorProfile,
     attentionCount,
     thresholdBreaches,
+    unconfiguredAlarmDevices,
     selectedFarm,
     selectedFacility,
     selectedController,

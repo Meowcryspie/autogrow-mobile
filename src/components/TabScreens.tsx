@@ -10,7 +10,6 @@ import {
   Cpu,
   Pencil,
   ShieldCheck,
-  Sliders,
   Sparkles,
   Trash2,
   TrendingUp,
@@ -21,7 +20,6 @@ import * as Updates from 'expo-updates';
 import type {
   AlarmEvent,
   ConnectionMode,
-  ControllerSettings,
   CropRecipe,
   FacilityNode,
   FarmEstate,
@@ -33,6 +31,7 @@ import type {
 import type {
   DerivedThresholdBreach,
   RecordHarvestInput,
+  UnconfiguredAlarmDevice,
 } from '../hooks/useMobileTelemetry';
 import { TrendSparkChartSvg } from './graphics/NativeGraphics';
 import { calculateHarvestMetrics } from '../utils/qrParser';
@@ -43,16 +42,25 @@ interface TrendsHubViewProps {
   farms: FarmEstate[];
   gateways: IntelliLinkGateway[];
   onInspectFacility: (farmId: string, facilityId: string) => void;
+  timeframeOverride?: '24H' | '7D';
+  onTimeframeChange?: (tf: '24H' | '7D') => void;
 }
 
 export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
   farms,
   gateways,
   onInspectFacility,
+  timeframeOverride,
+  onTimeframeChange,
 }) => {
   const [selectedFarmId, setSelectedFarmId] = useState<string>(farms[0]?.id || '');
   const [farmMenuOpen, setFarmMenuOpen] = useState(false);
-  const [timeframe, setTimeframe] = useState<'24H' | '7D'>('24H');
+  const [internalTimeframe, setInternalTimeframe] = useState<'24H' | '7D'>('24H');
+  const timeframe = timeframeOverride ?? internalTimeframe;
+  const setTimeframe = (tf: '24H' | '7D') => {
+    setInternalTimeframe(tf);
+    onTimeframeChange?.(tf);
+  };
 
   const activeFarm = farms.find((f) => f.id === selectedFarmId) || farms[0];
 
@@ -70,14 +78,33 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
       ? growingFacs.reduce((s, fac) => s + fac.metrics.vpd, 0) / growingFacs.length
       : 1.05;
 
+  const hasAttn = activeFarm.facilities.some((f) =>
+    f.controllers.some((c) => c.status === 'ATTENTION')
+  );
   const ecSeries =
     timeframe === '24H'
-      ? [avgEc - 0.14, avgEc - 0.08, avgEc - 0.02, avgEc + 0.06, avgEc + 0.03, avgEc - 0.04, avgEc]
-      : [avgEc - 0.22, avgEc - 0.12, avgEc + 0.05, avgEc + 0.11, avgEc - 0.06, avgEc + 0.02, avgEc];
+      ? [
+          avgEc - 0.14,
+          avgEc - 0.08,
+          avgEc - 0.02,
+          hasAttn ? 1.32 : avgEc + 0.09,
+          avgEc + 0.03,
+          avgEc - 0.04,
+          avgEc,
+        ]
+      : [
+          avgEc - 0.22,
+          hasAttn ? 1.34 : avgEc - 0.12,
+          avgEc + 0.08,
+          avgEc + 0.15,
+          avgEc - 0.06,
+          avgEc + 0.04,
+          avgEc,
+        ];
   const phSeries =
     timeframe === '24H'
-      ? [avgPh - 0.1, avgPh - 0.04, avgPh + 0.05, avgPh + 0.11, avgPh + 0.04, avgPh - 0.02, avgPh]
-      : [avgPh - 0.15, avgPh - 0.05, avgPh + 0.12, avgPh + 0.08, avgPh - 0.06, avgPh + 0.03, avgPh];
+      ? [avgPh - 0.12, avgPh - 0.04, avgPh + 0.05, hasAttn ? 6.28 : avgPh + 0.12, avgPh + 0.04, avgPh - 0.02, avgPh]
+      : [avgPh - 0.18, avgPh - 0.05, avgPh + 0.14, hasAttn ? 6.32 : avgPh + 0.09, avgPh - 0.08, avgPh + 0.03, avgPh];
   const vpdSeries =
     timeframe === '24H'
       ? [avgVpd - 0.18, avgVpd - 0.06, avgVpd + 0.14, avgVpd + 0.21, avgVpd + 0.09, avgVpd - 0.03, avgVpd]
@@ -224,6 +251,8 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
           strokeColor="#15803D"
           bandColor="#BBF7D0"
           labels={timeLabels}
+          decimals={2}
+          unit="mS"
         />
       </View>
 
@@ -246,6 +275,8 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
           strokeColor="#0284C7"
           bandColor="#BAE6FD"
           labels={timeLabels}
+          decimals={2}
+          unit="pH"
         />
       </View>
 
@@ -268,19 +299,21 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
           strokeColor="#D97706"
           bandColor="#FDE68A"
           labels={timeLabels}
+          decimals={2}
+          unit="kPa"
         />
       </View>
 
-      {/* IntelliLink Connection Schematic for Selected Farm */}
+      {/* IntelliLink Connection Schematic by Physical Port (IP hidden inside Config) */}
       <View style={styles.whiteCard}>
         <View style={[styles.rowGap8, { marginBottom: 6 }]}>
           <Activity size={16} color="#15803D" />
           <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#111827' }}>
-            IntelliLink Connection Schematic
+            IntelliLink Port Connections
           </Text>
         </View>
         <Text style={[styles.mutedSmall, { marginBottom: 10 }]}>
-          Live path from Cloud → Raspberry Pi Gateway → {activeFarm.name}
+          Devices attached by port on {activeFarm.name} (network IP kept inside Config)
         </Text>
 
         {farmGateways.map((gw) => {
@@ -313,8 +346,8 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
               }}
             >
               <View style={styles.rowBetweenCenter}>
-                <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#111827' }}>
-                  Cloud ──TLS──▶ {gw.id} ({gw.ipAddress})
+                <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#111827', flex: 1, minWidth: 150 }}>
+                  {gw.name} ({gw.id})
                 </Text>
                 <View
                   style={[
@@ -386,6 +419,8 @@ interface YieldTabViewProps {
   ) => void;
   onDeleteBatch: (batchId: string) => void;
   onApplyRecipe: (farmId: string, facilityId: string, recipe: CropRecipe) => void;
+  periodOverride?: 'Month' | 'Quarter' | 'Year';
+  onPeriodChange?: (p: 'Month' | 'Quarter' | 'Year') => void;
 }
 
 export const YieldTabView: React.FC<YieldTabViewProps> = ({
@@ -398,6 +433,8 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
   onUpdateBatch,
   onDeleteBatch,
   onApplyRecipe,
+  periodOverride,
+  onPeriodChange,
 }) => {
   const [recipeTargetFacId, setRecipeTargetFacId] = useState(
     farms[0]?.facilities[0]?.id || ''
@@ -407,20 +444,56 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
   const [yieldFarmMenuOpen, setYieldFarmMenuOpen] = useState(false);
   const [yieldCropFilter, setYieldCropFilter] = useState<string>('ALL');
   const [yieldCropMenuOpen, setYieldCropMenuOpen] = useState(false);
-  const [yieldPeriod, setYieldPeriod] = useState<'Month' | 'Quarter' | 'Year'>('Month');
+  const [internalPeriod, setInternalPeriod] = useState<'Month' | 'Quarter' | 'Year'>('Month');
+  const yieldPeriod = periodOverride ?? internalPeriod;
+  const setYieldPeriod = (p: 'Month' | 'Quarter' | 'Year') => {
+    setInternalPeriod(p);
+    onPeriodChange?.(p);
+  };
+  const [collapsedGraphs, setCollapsedGraphs] = useState<Record<string, boolean>>({});
 
   const selectedFarm = farms.find((f) => f.id === farmId) || farms[0];
   const farmCropOptions = Array.from(
     new Set([
-      ...selectedFarm.facilities.map((fac) => fac.crop).filter(Boolean),
+      ...selectedFarm.facilities
+        .filter((fac) => fac.metrics.ec > 0)
+        .map((fac) => fac.crop)
+        .filter(Boolean),
       ...batches.filter((b) => b.farmId === selectedFarm.id).map((b) => b.crop),
     ])
   );
-  const filteredBatches = batches.filter((b) => {
-    if (b.farmId !== selectedFarm.id) return false;
-    if (yieldCropFilter === 'ALL') return true;
-    return b.crop.toLowerCase().includes(yieldCropFilter.toLowerCase().split(' ')[0]);
-  });
+
+  const isWithinPeriod = (isoDate: string): boolean => {
+    const parsed = new Date(isoDate);
+    if (Number.isNaN(parsed.getTime())) return true;
+    const ageDays = Math.max(0, (Date.now() - parsed.getTime()) / (1000 * 60 * 60 * 24));
+    if (yieldPeriod === 'Month') return ageDays <= 35;
+    if (yieldPeriod === 'Quarter') return ageDays <= 95;
+    return ageDays <= 370;
+  };
+
+  const farmBatchesAll = batches.filter((b) => b.farmId === selectedFarm.id);
+  const periodBatches = farmBatchesAll.filter((b) => isWithinPeriod(b.harvestDate));
+  const cropsToDisplay =
+    yieldCropFilter === 'ALL'
+      ? Array.from(
+          new Set([
+            ...periodBatches.map((b) => b.crop),
+            ...farmBatchesAll.map((b) => b.crop),
+          ])
+        )
+      : farmCropOptions.filter(
+          (c) =>
+            c.toLowerCase() === yieldCropFilter.toLowerCase() ||
+            c.toLowerCase().includes(yieldCropFilter.toLowerCase().split(' ')[0])
+        );
+  const effectiveCrops =
+    cropsToDisplay.length > 0
+      ? cropsToDisplay
+      : yieldCropFilter !== 'ALL'
+        ? [yieldCropFilter]
+        : [];
+
   const matchingRecipes = cropRecipes.filter((rec) => {
     const firstWord = rec.crop.toLowerCase().split(' ')[0];
     if (yieldCropFilter !== 'ALL') {
@@ -458,24 +531,9 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
     gradeAKg: parseFloat(gradeAKgInput) || 0,
   });
 
-  const displayBatches = filteredBatches.length > 0 ? filteredBatches : batches.filter((b) => b.farmId === selectedFarm.id);
-  const totalKgAll = displayBatches.reduce((sum, b) => sum + b.totalKg, 0);
-  const meanDensityNum =
-    displayBatches.reduce((sum, b) => sum + b.yieldDensity, 0) / Math.max(1, displayBatches.length);
-  const meanDensity = meanDensityNum.toFixed(1);
-  const avgGradeA = (
-    displayBatches.reduce((sum, b) => sum + b.gradeAPercent, 0) / Math.max(1, displayBatches.length)
-  ).toFixed(1);
-
-  const yieldTrendValues =
-    yieldPeriod === 'Month'
-      ? [meanDensityNum * 0.84, meanDensityNum * 0.9, meanDensityNum * 0.95, meanDensityNum * 0.98, meanDensityNum]
-      : yieldPeriod === 'Quarter'
-        ? [meanDensityNum * 0.78, meanDensityNum * 0.88, meanDensityNum * 0.94, meanDensityNum]
-        : [meanDensityNum * 0.72, meanDensityNum * 0.86, meanDensityNum];
   const yieldTrendLabels =
     yieldPeriod === 'Month'
-      ? ['M1', 'M2', 'M3', 'M4', 'Now']
+      ? ['W1', 'W2', 'W3', 'Now']
       : yieldPeriod === 'Quarter'
         ? ['Q1', 'Q2', 'Q3', 'Q4']
         : ['2024', '2025', '2026'];
@@ -504,15 +562,15 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
   return (
     <View style={styles.screenGap}>
       <View style={styles.rowBetweenCenter}>
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, minWidth: 160 }}>
           <Text style={styles.sectionHeading}>Farm Yield & Calculator</Text>
           <Text style={styles.mutedSmall}>
-            Output Trend (Month / Quarter / Year) & Farm Recipes
+            Output grouped per crop ({yieldPeriod}) & feeding recipes
           </Text>
         </View>
         <View style={[styles.pillBadge, { backgroundColor: '#DCFCE7' }]}>
           <Text style={[styles.pillBadgeText, { color: '#15803D' }]}>
-            {displayBatches.length} BATCHES
+            {periodBatches.length} {yieldPeriod.toUpperCase()}
           </Text>
         </View>
       </View>
@@ -630,29 +688,6 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
             </TouchableOpacity>
           ))}
         </View>
-      </View>
-
-      {/* Yield Output Trend Chart */}
-      <View style={styles.whiteCard}>
-        <View style={styles.rowBetweenCenter}>
-          <Text style={{ fontSize: 13, fontWeight: '800', color: '#111827', flex: 1, minWidth: 140 }}>
-            Yield Output Trend ({yieldPeriod})
-          </Text>
-          <Text style={{ fontSize: 13.5, fontWeight: '900', color: '#15803D' }}>
-            {meanDensity} kg/m²
-          </Text>
-        </View>
-        <Text style={styles.mutedSmall}>
-          {selectedFarm.name} · {yieldCropFilter === 'ALL' ? 'All Products' : yieldCropFilter}
-        </Text>
-        <TrendSparkChartSvg
-          values={yieldTrendValues}
-          safeMin={Math.max(10, meanDensityNum * 0.8)}
-          safeMax={Math.max(20, meanDensityNum * 1.1)}
-          strokeColor="#15803D"
-          bandColor="#BBF7D0"
-          labels={yieldTrendLabels}
-        />
       </View>
 
       {showRecorder && (
@@ -776,98 +811,194 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
         </View>
       )}
 
-      <View style={styles.kpiRow3}>
-        <View style={styles.kpiCard}>
-          <Text style={styles.kpiLabel}>Cumulative</Text>
-          <Text style={styles.kpiValue}>{(totalKgAll / 1000).toFixed(1)}t</Text>
-        </View>
-        <View style={styles.kpiCard}>
-          <Text style={styles.kpiLabel}>Mean Density</Text>
-          <Text style={styles.kpiValue}>{meanDensity} kg/m²</Text>
-        </View>
-        <View style={styles.kpiCard}>
-          <Text style={styles.kpiLabel}>Grade A</Text>
-          <Text style={[styles.kpiValue, { color: '#15803D' }]}>{avgGradeA}%</Text>
-        </View>
-      </View>
+      {/* Per-Crop Yield Cards (Each Crop has its own Graph Toggle, Calculations, & Filtered Records) */}
+      {effectiveCrops.map((cropName) => {
+        const cropBatchesPeriod = periodBatches.filter(
+          (b) => b.crop.toLowerCase() === cropName.toLowerCase()
+        );
+        const totalKgCrop = cropBatchesPeriod.reduce((s, b) => s + b.totalKg, 0);
+        const meanCropDensity =
+          cropBatchesPeriod.length > 0
+            ? cropBatchesPeriod.reduce((s, b) => s + b.yieldDensity, 0) / cropBatchesPeriod.length
+            : 35.0;
+        const avgCropGradeA =
+          cropBatchesPeriod.length > 0
+            ? (
+                cropBatchesPeriod.reduce((s, b) => s + b.gradeAPercent, 0) / cropBatchesPeriod.length
+              ).toFixed(1)
+            : '0.0';
+        const isGraphCollapsed = Boolean(collapsedGraphs[cropName]);
 
-      {displayBatches.map((b) => {
-        const farmName = farms.find((f) => f.id === b.farmId)?.name || 'Farm Estate';
-        const isEditing = editingId === b.id;
+        const baseSeries =
+          cropBatchesPeriod.length >= 2
+            ? [...cropBatchesPeriod].reverse().map((b) => b.yieldDensity)
+            : yieldPeriod === 'Month'
+              ? [meanCropDensity * 0.88, meanCropDensity * 0.94, meanCropDensity * 0.97, meanCropDensity]
+              : yieldPeriod === 'Quarter'
+                ? [meanCropDensity * 0.82, meanCropDensity * 0.9, meanCropDensity * 0.96, meanCropDensity]
+                : [meanCropDensity * 0.78, meanCropDensity * 0.89, meanCropDensity];
+        const cropLabels =
+          cropBatchesPeriod.length >= 2
+            ? [...cropBatchesPeriod].reverse().map((b) => b.harvestDate.slice(5))
+            : yieldTrendLabels.slice(0, baseSeries.length);
+
+        const targetLow = Number((meanCropDensity * 0.88).toFixed(1));
+        const targetHigh = Number((meanCropDensity * 1.08).toFixed(1));
+
         return (
-          <View key={b.id} style={styles.listCard}>
+          <View key={cropName} style={styles.whiteCard}>
             <View style={styles.rowBetweenCenter}>
-              <View style={[styles.rowGap8, { flex: 1 }]}>
-                <TrendingUp size={15} color="#15803D" />
-                <Text style={{ fontSize: 14, fontWeight: '800', color: '#111827', flex: 1 }}>
-                  {b.crop}
-                </Text>
+              <View style={[styles.rowGap8, { flex: 1, minWidth: 140 }]}>
+                <TrendingUp size={16} color="#15803D" />
+                <View style={{ flex: 1, minWidth: 0 }}>
+                  <Text style={{ fontSize: 14, fontWeight: '800', color: '#111827' }}>
+                    {cropName}
+                  </Text>
+                  <Text style={styles.mutedSmall}>
+                    {selectedFarm.name} · {cropBatchesPeriod.length}{' '}
+                    {cropBatchesPeriod.length === 1 ? 'record' : 'records'} ({yieldPeriod})
+                  </Text>
+                </View>
               </View>
-              <View style={styles.pinBadge}>
-                <Text style={styles.pinBadgeText}>{b.batchCode}</Text>
-              </View>
-            </View>
-            <Text style={styles.mutedSmall}>
-              {farmName} · {b.facilityName} · {b.harvestDate}
-            </Text>
-            <View style={styles.farmCardFooter}>
-              <Text style={styles.farmMeta}>
-                <Text style={{ fontWeight: '800', color: '#111827' }}>
-                  {b.totalKg.toLocaleString()} kg
-                </Text>{' '}
-                ({b.areaSqM} m²) · {b.yieldDensity} kg/m²
-              </Text>
               <TouchableOpacity
+                onPress={() =>
+                  setCollapsedGraphs((prev) => ({ ...prev, [cropName]: !prev[cropName] }))
+                }
                 style={styles.crumbChip}
-                onPress={() => {
-                  if (isEditing) setEditingId(null);
-                  else {
-                    setEditingId(b.id);
-                    setEditCrop(b.crop);
-                    setEditKg(String(b.totalKg));
-                    setEditArea(String(b.areaSqM));
-                  }
-                }}
               >
-                <Text style={styles.crumbChipText}>{isEditing ? 'Close' : 'Edit'}</Text>
+                <Text style={[styles.crumbChipText, { color: '#15803D' }]}>
+                  {isGraphCollapsed ? 'Show Graph' : 'Hide Graph'}
+                </Text>
               </TouchableOpacity>
             </View>
 
-            {isEditing && (
-              <View style={{ marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#E5E7EB', gap: 6 }}>
-                <TextInput value={editCrop} onChangeText={setEditCrop} style={styles.textInput} />
-                <View style={styles.grid2}>
-                  <TextInput value={editKg} onChangeText={setEditKg} keyboardType="numeric" style={[styles.textInput, { flex: 1 }]} />
-                  <TextInput value={editArea} onChangeText={setEditArea} keyboardType="numeric" style={[styles.textInput, { flex: 1 }]} />
-                </View>
-                <View style={styles.actionPairRow}>
-                  <TouchableOpacity
-                    style={[styles.primaryEmeraldBtn, { flex: 1 }]}
-                    onPress={() => {
-                      onUpdateBatch(b.id, {
-                        crop: editCrop,
-                        totalKg: parseFloat(editKg) || b.totalKg,
-                        areaSqM: parseFloat(editArea) || b.areaSqM,
-                        gradeAPercent: b.gradeAPercent,
-                      });
-                      setEditingId(null);
-                    }}
-                  >
-                    <Text style={styles.primaryDarkBtnText}>Update Record</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.secondaryOutlineBtn, { marginTop: 0, borderColor: '#FCA5A5', backgroundColor: '#FEF2F2' }]}
-                    onPress={() => {
-                      onDeleteBatch(b.id);
-                      setEditingId(null);
-                    }}
-                  >
-                    <Trash2 size={14} color="#DC2626" />
-                    <Text style={{ fontSize: 12, fontWeight: '700', color: '#DC2626' }}>Delete</Text>
-                  </TouchableOpacity>
-                </View>
+            {!isGraphCollapsed && (
+              <View style={{ marginTop: 8 }}>
+                <Text style={styles.monoSmall}>
+                  {cropName} Output Trend ({yieldPeriod}) · Target: {targetLow}–{targetHigh} kg/m²
+                </Text>
+                <TrendSparkChartSvg
+                  values={baseSeries}
+                  safeMin={targetLow}
+                  safeMax={targetHigh}
+                  strokeColor="#15803D"
+                  bandColor="#BBF7D0"
+                  labels={cropLabels}
+                  decimals={1}
+                  unit="kg/m²"
+                  showAllDots
+                />
               </View>
             )}
+
+            <View style={[styles.kpiRow3, { marginTop: 8 }]}>
+              <View style={styles.kpiCard}>
+                <Text style={styles.kpiLabel}>Harvest</Text>
+                <Text style={styles.kpiValue}>
+                  {totalKgCrop >= 1000 ? `${(totalKgCrop / 1000).toFixed(1)}t` : `${totalKgCrop} kg`}
+                </Text>
+              </View>
+              <View style={styles.kpiCard}>
+                <Text style={styles.kpiLabel}>Density</Text>
+                <Text style={styles.kpiValue}>{meanCropDensity.toFixed(1)} kg/m²</Text>
+              </View>
+              <View style={styles.kpiCard}>
+                <Text style={styles.kpiLabel}>Grade A</Text>
+                <Text style={[styles.kpiValue, { color: '#15803D' }]}>{avgCropGradeA}%</Text>
+              </View>
+            </View>
+
+            <View style={{ gap: 8, marginTop: 10 }}>
+              {cropBatchesPeriod.length === 0 ? (
+                <Text style={styles.mutedSmall}>
+                  No harvest batches logged for {cropName} in {yieldPeriod}. Tap + to log one.
+                </Text>
+              ) : (
+                cropBatchesPeriod.map((b) => {
+                  const isEditing = editingId === b.id;
+                  return (
+                    <View
+                      key={b.id}
+                      style={{
+                        borderWidth: 1,
+                        borderColor: '#E5E7EB',
+                        borderRadius: 10,
+                        padding: 10,
+                        backgroundColor: '#F8FAFC',
+                        gap: 4,
+                      }}
+                    >
+                      <View style={styles.rowBetweenCenter}>
+                        <Text style={{ fontSize: 12, fontWeight: '800', color: '#111827', flex: 1 }}>
+                          {b.facilityName} · {b.harvestDate}
+                        </Text>
+                        <View style={styles.pinBadge}>
+                          <Text style={styles.pinBadgeText}>{b.batchCode}</Text>
+                        </View>
+                      </View>
+                      <View style={styles.farmCardFooter}>
+                        <Text style={styles.farmMeta}>
+                          <Text style={{ fontWeight: '800', color: '#111827' }}>
+                            {b.totalKg.toLocaleString()} kg
+                          </Text>{' '}
+                          ({b.areaSqM} m²) · {b.yieldDensity} kg/m² · {b.gradeAPercent}% Gr A
+                        </Text>
+                        <TouchableOpacity
+                          style={styles.crumbChip}
+                          onPress={() => {
+                            if (isEditing) setEditingId(null);
+                            else {
+                              setEditingId(b.id);
+                              setEditCrop(b.crop);
+                              setEditKg(String(b.totalKg));
+                              setEditArea(String(b.areaSqM));
+                            }
+                          }}
+                        >
+                          <Text style={styles.crumbChipText}>{isEditing ? 'Close' : 'Edit'}</Text>
+                        </TouchableOpacity>
+                      </View>
+
+                      {isEditing && (
+                        <View style={{ marginTop: 6, paddingTop: 6, borderTopWidth: 1, borderTopColor: '#E5E7EB', gap: 6 }}>
+                          <TextInput value={editCrop} onChangeText={setEditCrop} style={styles.textInput} />
+                          <View style={styles.grid2}>
+                            <TextInput value={editKg} onChangeText={setEditKg} keyboardType="numeric" style={[styles.textInput, { flex: 1 }]} />
+                            <TextInput value={editArea} onChangeText={setEditArea} keyboardType="numeric" style={[styles.textInput, { flex: 1 }]} />
+                          </View>
+                          <View style={styles.actionPairRow}>
+                            <TouchableOpacity
+                              style={[styles.primaryEmeraldBtn, { flex: 1 }]}
+                              onPress={() => {
+                                onUpdateBatch(b.id, {
+                                  crop: editCrop,
+                                  totalKg: parseFloat(editKg) || b.totalKg,
+                                  areaSqM: parseFloat(editArea) || b.areaSqM,
+                                  gradeAPercent: b.gradeAPercent,
+                                });
+                                setEditingId(null);
+                              }}
+                            >
+                              <Text style={styles.primaryDarkBtnText}>Update Record</Text>
+                            </TouchableOpacity>
+                            <TouchableOpacity
+                              style={[styles.secondaryOutlineBtn, { marginTop: 0, borderColor: '#FCA5A5', backgroundColor: '#FEF2F2' }]}
+                              onPress={() => {
+                                onDeleteBatch(b.id);
+                                setEditingId(null);
+                              }}
+                            >
+                              <Trash2 size={14} color="#DC2626" />
+                              <Text style={{ fontSize: 12, fontWeight: '700', color: '#DC2626' }}>Delete</Text>
+                            </TouchableOpacity>
+                          </View>
+                        </View>
+                      )}
+                    </View>
+                  );
+                })
+              )}
+            </View>
           </View>
         );
       })}
@@ -958,85 +1089,64 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
   );
 };
 
-/* ==================== TAB 4: ALARMS & INTERACTIVE THRESHOLD RULES ==================== */
+/* ==================== TAB 4: ALARMS (ACTIVE, HISTORY, 24H/7D & UNCONFIGURED ALERTS) ==================== */
 interface AlarmsViewProps {
-  farms: FarmEstate[];
   activeAlarms: AlarmEvent[];
   thresholdBreaches: DerivedThresholdBreach[];
+  unconfiguredDevices: UnconfiguredAlarmDevice[];
   historicalAlarms: HistoricalAlarmRecord[];
   onAcknowledgeAlarm: (alarmId: string) => Promise<void>;
-  onInspectController: (farmId: string, facilityId: string, controllerId: string) => void;
-  onUpdateControllerSettings: (
+  onInspectController: (
     farmId: string,
     facilityId: string,
     controllerId: string,
-    nextSettings: ControllerSettings
+    openConfig?: boolean
   ) => void;
+  timeframeOverride?: '24H' | '7D';
+  onTimeframeChange?: (tf: '24H' | '7D') => void;
 }
 
 export const AlarmsView: React.FC<AlarmsViewProps> = ({
-  farms,
   activeAlarms,
   thresholdBreaches,
+  unconfiguredDevices,
   historicalAlarms,
   onAcknowledgeAlarm,
   onInspectController,
-  onUpdateControllerSettings,
+  timeframeOverride,
+  onTimeframeChange,
 }) => {
   const [alarmSubTab, setAlarmSubTab] = useState<'active' | 'history'>('active');
-  const [timeframeFilter, setTimeframeFilter] = useState<'24H' | '7D'>('24H');
+  const [internalTf, setInternalTf] = useState<'24H' | '7D'>('24H');
+  const timeframeFilter = timeframeOverride ?? internalTf;
+  const setTimeframeFilter = (tf: '24H' | '7D') => {
+    setInternalTf(tf);
+    onTimeframeChange?.(tf);
+  };
 
   const filteredHistory = historicalAlarms.filter((h) =>
     timeframeFilter === '24H' ? h.timeframe === '24H' : true
   );
-  const activeCount = activeAlarms.length + thresholdBreaches.length;
-  const totalEventsCount = filteredHistory.length + (timeframeFilter === '24H' ? activeCount : activeCount);
+  const activeCount = activeAlarms.length + thresholdBreaches.length + unconfiguredDevices.length;
+  const totalEventsCount = filteredHistory.length + activeCount;
   const criticalCount =
     filteredHistory.filter((h) => h.severity === 'CRITICAL').length + thresholdBreaches.length;
   const resolvedCount = filteredHistory.filter((h) => h.resolution !== 'LOCKOUT').length;
-  const flatControllers: {
-    farmId: string;
-    facilityId: string;
-    ctrl: FacilityNode['controllers'][number];
-  }[] = [];
-
-  farms.forEach((f) =>
-    f.facilities.forEach((fac) =>
-      fac.controllers.forEach((ctrl) =>
-        flatControllers.push({ farmId: f.id, facilityId: fac.id, ctrl })
-      )
-    )
-  );
-
-  const [ruleTargetId, setRuleTargetId] = useState(flatControllers[0]?.ctrl.id || '');
-  const selectedRuleEntry =
-    flatControllers.find((item) => item.ctrl.id === ruleTargetId) || flatControllers[0];
-
-  const adjust = (
-    patch: Partial<ControllerSettings>
-  ) => {
-    if (!selectedRuleEntry) return;
-    onUpdateControllerSettings(
-      selectedRuleEntry.farmId,
-      selectedRuleEntry.facilityId,
-      selectedRuleEntry.ctrl.id,
-      { ...selectedRuleEntry.ctrl.settings, ...patch }
-    );
-  };
 
   return (
     <View style={styles.screenGap}>
       <View style={styles.rowBetweenCenter}>
         <View style={{ flex: 1, minWidth: 160 }}>
-          <Text style={styles.sectionHeading}>Alarms & Limit Setup</Text>
-          <Text style={styles.mutedSmall}>Threshold Monitoring & Auto Dosing Lockouts</Text>
+          <Text style={styles.sectionHeading}>Alarms & Alerts</Text>
+          <Text style={styles.mutedSmall}>
+            Active lockouts, history & unconfigured devices (set limits in Farm)
+          </Text>
         </View>
         <View
           style={[
             styles.pillBadge,
             {
-              backgroundColor:
-                activeAlarms.length + thresholdBreaches.length > 0 ? '#FEE2E2' : '#DCFCE7',
+              backgroundColor: activeCount > 0 ? '#FEE2E2' : '#DCFCE7',
             },
           ]}
         >
@@ -1044,14 +1154,11 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
             style={[
               styles.pillBadgeText,
               {
-                color:
-                  activeAlarms.length + thresholdBreaches.length > 0 ? '#DC2626' : '#15803D',
+                color: activeCount > 0 ? '#DC2626' : '#15803D',
               },
             ]}
           >
-            {activeAlarms.length + thresholdBreaches.length > 0
-              ? `${activeAlarms.length + thresholdBreaches.length} ALERTS`
-              : 'ALL CLEAR'}
+            {activeCount > 0 ? `${activeCount} ALERTS` : 'ALL CLEAR'}
           </Text>
         </View>
       </View>
@@ -1093,7 +1200,7 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
           onPress={() => setAlarmSubTab('active')}
         >
           <Text style={[styles.presetText, alarmSubTab === 'active' && styles.presetTextActive]}>
-            Active & Limits ({activeCount})
+            Active & Alerts ({activeCount})
           </Text>
         </TouchableOpacity>
         <TouchableOpacity
@@ -1144,255 +1251,84 @@ export const AlarmsView: React.FC<AlarmsViewProps> = ({
         </View>
       ) : (
         <>
-          {/* Active Threshold Breaches */}
-      {thresholdBreaches.map((breach) => (
-        <TouchableOpacity
-          key={`${breach.controllerId}-breach`}
-          style={[styles.whiteCard, { borderColor: '#F59E0B', backgroundColor: '#FFFBEB' }]}
-          onPress={() =>
-            onInspectController(breach.farmId, breach.facilityId, breach.controllerId)
-          }
-        >
-          <View style={styles.rowBetweenCenter}>
-            <Text style={{ fontSize: 11, fontWeight: '800', color: '#B45309', flex: 1, minWidth: 0 }}>
-              THRESHOLD ALARM · DOSING PAUSED
-            </Text>
-            <ChevronRight size={14} color="#B45309" />
-          </View>
-          <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#111827', marginTop: 3 }}>
-            {breach.controllerName} ({breach.controllerSerial})
-          </Text>
-          <Text style={{ fontSize: 11.5, color: '#78350F', marginTop: 2 }}>
-            {breach.farmName} · {breach.facilityName}
-          </Text>
-          <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#DC2626', marginTop: 4 }}>
-            {breach.reason}
-          </Text>
-        </TouchableOpacity>
-      ))}
-
-      {activeAlarms.length === 0 && thresholdBreaches.length === 0 && (
-        <View style={[styles.whiteCardCenter, { paddingVertical: 20 }]}>
-          <CircleCheck size={32} color="#15803D" />
-          <Text style={{ fontSize: 14, fontWeight: '800', color: '#111827', marginTop: 8 }}>
-            All Controllers Within Safe Limits
-          </Text>
-        </View>
-      )}
-
-      {activeAlarms.map((alarm) => (
-        <View key={alarm.alarm_id} style={[styles.whiteCard, { borderColor: '#FCA5A5' }]}>
-          <Text style={{ fontSize: 11, fontWeight: '800', color: '#DC2626' }}>{alarm.severity}</Text>
-          <Text style={{ fontSize: 14, fontWeight: '800', color: '#111827', marginVertical: 4 }}>{alarm.code}</Text>
-          <Text style={{ fontSize: 12, color: '#4B5563', marginBottom: 10 }}>{alarm.message}</Text>
-          <TouchableOpacity
-            style={styles.smallPulseBtn}
-            onPress={() => onAcknowledgeAlarm(alarm.alarm_id)}
-          >
-            <Text style={styles.smallPulseBtnText}>Acknowledge Alarm</Text>
-          </TouchableOpacity>
-        </View>
-      ))}
-
-      {/* Interactive High / Low Alarm Rules Setter */}
-      {selectedRuleEntry && (
-        <View style={styles.whiteCard}>
-          <View style={[styles.rowGap8, { marginBottom: 6 }]}>
-            <Sliders size={16} color="#15803D" />
-            <Text style={{ fontSize: 14, fontWeight: '800', color: '#111827' }}>
-              Configure Alarm Thresholds
-            </Text>
-          </View>
-          <Text style={[styles.mutedSmall, { marginBottom: 8 }]}>
-            Select a controller below to set EC / pH High-Low alarm limits and safety lockout:
-          </Text>
-
-          <View style={[styles.presetRow, { marginBottom: 12 }]}>
-            {flatControllers.slice(0, 6).map(({ ctrl }) => {
-              const active = ctrl.id === selectedRuleEntry.ctrl.id;
-              return (
-                <TouchableOpacity
-                  key={ctrl.id}
-                  style={[styles.presetBtn, active && styles.presetBtnActive]}
-                  onPress={() => setRuleTargetId(ctrl.id)}
-                >
-                  <Text style={[styles.presetText, active && styles.presetTextActive]}>
-                    {ctrl.serial}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          <View style={{ gap: 10 }}>
-            <View style={styles.rowBetweenCenter}>
-              <Text style={styles.inputLabel}>EC Low Limit (mS)</Text>
-              <View style={styles.stepperRow}>
-                <TouchableOpacity
-                  style={styles.stepCircleBtn}
-                  onPress={() =>
-                    adjust({
-                      ecLowLimit: Number(
-                        Math.max(0.2, selectedRuleEntry.ctrl.settings.ecLowLimit - 0.1).toFixed(1)
-                      ),
-                    })
-                  }
-                >
-                  <Text style={styles.stepCircleText}>-</Text>
-                </TouchableOpacity>
-                <Text style={styles.targetLabel}>
-                  {selectedRuleEntry.ctrl.settings.ecLowLimit.toFixed(1)}
-                </Text>
-                <TouchableOpacity
-                  style={styles.stepCircleBtn}
-                  onPress={() =>
-                    adjust({
-                      ecLowLimit: Number(
-                        Math.min(
-                          selectedRuleEntry.ctrl.settings.ecHighLimit - 0.2,
-                          selectedRuleEntry.ctrl.settings.ecLowLimit + 0.1
-                        ).toFixed(1)
-                      ),
-                    })
-                  }
-                >
-                  <Text style={styles.stepCircleText}>+</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-
-            <View style={styles.rowBetweenCenter}>
-              <Text style={styles.inputLabel}>EC High Limit (mS)</Text>
-              <View style={styles.stepperRow}>
-                <TouchableOpacity
-                  style={styles.stepCircleBtn}
-                  onPress={() =>
-                    adjust({
-                      ecHighLimit: Number(
-                        Math.max(
-                          selectedRuleEntry.ctrl.settings.ecLowLimit + 0.2,
-                          selectedRuleEntry.ctrl.settings.ecHighLimit - 0.1
-                        ).toFixed(1)
-                      ),
-                    })
-                  }
-                >
-                  <Text style={styles.stepCircleText}>-</Text>
-                </TouchableOpacity>
-                <Text style={styles.targetLabel}>
-                  {selectedRuleEntry.ctrl.settings.ecHighLimit.toFixed(1)}
-                </Text>
-                <TouchableOpacity
-                  style={styles.stepCircleBtn}
-                  onPress={() =>
-                    adjust({
-                      ecHighLimit: Number(
-                        Math.min(5.0, selectedRuleEntry.ctrl.settings.ecHighLimit + 0.1).toFixed(1)
-                      ),
-                    })
-                  }
-                >
-                  <Text style={styles.stepCircleText}>+</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-
-            <View style={styles.rowBetweenCenter}>
-              <Text style={styles.inputLabel}>pH Low Limit</Text>
-              <View style={styles.stepperRow}>
-                <TouchableOpacity
-                  style={styles.stepCircleBtn}
-                  onPress={() =>
-                    adjust({
-                      phLowLimit: Number(
-                        Math.max(4.0, selectedRuleEntry.ctrl.settings.phLowLimit - 0.1).toFixed(1)
-                      ),
-                    })
-                  }
-                >
-                  <Text style={styles.stepCircleText}>-</Text>
-                </TouchableOpacity>
-                <Text style={styles.targetLabel}>
-                  {selectedRuleEntry.ctrl.settings.phLowLimit.toFixed(1)}
-                </Text>
-                <TouchableOpacity
-                  style={styles.stepCircleBtn}
-                  onPress={() =>
-                    adjust({
-                      phLowLimit: Number(
-                        Math.min(
-                          selectedRuleEntry.ctrl.settings.phHighLimit - 0.2,
-                          selectedRuleEntry.ctrl.settings.phLowLimit + 0.1
-                        ).toFixed(1)
-                      ),
-                    })
-                  }
-                >
-                  <Text style={styles.stepCircleText}>+</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-
-            <View style={styles.rowBetweenCenter}>
-              <Text style={styles.inputLabel}>pH High Limit</Text>
-              <View style={styles.stepperRow}>
-                <TouchableOpacity
-                  style={styles.stepCircleBtn}
-                  onPress={() =>
-                    adjust({
-                      phHighLimit: Number(
-                        Math.max(
-                          selectedRuleEntry.ctrl.settings.phLowLimit + 0.2,
-                          selectedRuleEntry.ctrl.settings.phHighLimit - 0.1
-                        ).toFixed(1)
-                      ),
-                    })
-                  }
-                >
-                  <Text style={styles.stepCircleText}>-</Text>
-                </TouchableOpacity>
-                <Text style={styles.targetLabel}>
-                  {selectedRuleEntry.ctrl.settings.phHighLimit.toFixed(1)}
-                </Text>
-                <TouchableOpacity
-                  style={styles.stepCircleBtn}
-                  onPress={() =>
-                    adjust({
-                      phHighLimit: Number(
-                        Math.min(8.5, selectedRuleEntry.ctrl.settings.phHighLimit + 0.1).toFixed(1)
-                      ),
-                    })
-                  }
-                >
-                  <Text style={styles.stepCircleText}>+</Text>
-                </TouchableOpacity>
-              </View>
-            </View>
-
+          {/* Controllers Missing Alarm Configuration -> Jump Straight to Device Config */}
+          {unconfiguredDevices.map((dev) => (
             <TouchableOpacity
-              style={[
-                styles.presetBtn,
-                selectedRuleEntry.ctrl.settings.autoLockoutOnAlarm && styles.presetBtnActive,
-              ]}
+              key={`${dev.controllerId}-unconfigured`}
+              style={[styles.whiteCard, { borderColor: '#F59E0B', backgroundColor: '#FFFBEB' }]}
               onPress={() =>
-                adjust({
-                  autoLockoutOnAlarm: !selectedRuleEntry.ctrl.settings.autoLockoutOnAlarm,
-                })
+                onInspectController(dev.farmId, dev.facilityId, dev.controllerId, true)
               }
             >
-              <Text
-                style={[
-                  styles.presetText,
-                  selectedRuleEntry.ctrl.settings.autoLockoutOnAlarm && styles.presetTextActive,
-                ]}
-              >
-                Auto-Pause Dosing on Alarm Breach:{' '}
-                {selectedRuleEntry.ctrl.settings.autoLockoutOnAlarm ? 'ON' : 'OFF'}
+              <View style={styles.rowBetweenCenter}>
+                <Text style={{ fontSize: 11, fontWeight: '800', color: '#B45309', flex: 1, minWidth: 0 }}>
+                  ATTENTION · ALARM NOT SET UP
+                </Text>
+                <ChevronRight size={14} color="#B45309" />
+              </View>
+              <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#111827', marginTop: 3 }}>
+                {dev.controllerName} ({dev.controllerSerial})
+              </Text>
+              <Text style={{ fontSize: 11.5, color: '#78350F', marginTop: 2 }}>
+                {dev.farmName} · {dev.facilityName}
+              </Text>
+              <Text style={{ fontSize: 11, fontWeight: '700', color: '#15803D', marginTop: 4 }}>
+                Tap here to go to device & set alarm thresholds ›
               </Text>
             </TouchableOpacity>
-          </View>
-        </View>
-      )}
+          ))}
+
+          {/* Active Threshold Breaches */}
+          {thresholdBreaches.map((breach) => (
+            <TouchableOpacity
+              key={`${breach.controllerId}-breach`}
+              style={[styles.whiteCard, { borderColor: '#FCA5A5', backgroundColor: '#FEF2F2' }]}
+              onPress={() =>
+                onInspectController(breach.farmId, breach.facilityId, breach.controllerId, true)
+              }
+            >
+              <View style={styles.rowBetweenCenter}>
+                <Text style={{ fontSize: 11, fontWeight: '800', color: '#DC2626', flex: 1, minWidth: 0 }}>
+                  THRESHOLD ALARM · DOSING PAUSED
+                </Text>
+                <ChevronRight size={14} color="#DC2626" />
+              </View>
+              <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#111827', marginTop: 3 }}>
+                {breach.controllerName} ({breach.controllerSerial})
+              </Text>
+              <Text style={{ fontSize: 11.5, color: '#7F1D1D', marginTop: 2 }}>
+                {breach.farmName} · {breach.facilityName}
+              </Text>
+              <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#DC2626', marginTop: 4 }}>
+                {breach.reason}
+              </Text>
+            </TouchableOpacity>
+          ))}
+
+          {activeAlarms.length === 0 &&
+            thresholdBreaches.length === 0 &&
+            unconfiguredDevices.length === 0 && (
+              <View style={[styles.whiteCardCenter, { paddingVertical: 20 }]}>
+                <CircleCheck size={32} color="#15803D" />
+                <Text style={{ fontSize: 14, fontWeight: '800', color: '#111827', marginTop: 8 }}>
+                  All Devices Configured & Safe
+                </Text>
+              </View>
+            )}
+
+          {activeAlarms.map((alarm) => (
+            <View key={alarm.alarm_id} style={[styles.whiteCard, { borderColor: '#FCA5A5' }]}>
+              <Text style={{ fontSize: 11, fontWeight: '800', color: '#DC2626' }}>{alarm.severity}</Text>
+              <Text style={{ fontSize: 14, fontWeight: '800', color: '#111827', marginVertical: 4 }}>{alarm.code}</Text>
+              <Text style={{ fontSize: 12, color: '#4B5563', marginBottom: 10 }}>{alarm.message}</Text>
+              <TouchableOpacity
+                style={styles.smallPulseBtn}
+                onPress={() => onAcknowledgeAlarm(alarm.alarm_id)}
+              >
+                <Text style={styles.smallPulseBtnText}>Acknowledge Alarm</Text>
+              </TouchableOpacity>
+            </View>
+          ))}
         </>
       )}
     </View>
