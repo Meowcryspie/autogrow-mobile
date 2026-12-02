@@ -16,7 +16,6 @@ import {
   ArrowLeft,
   Bell,
   Droplet,
-  GripVertical,
   Layers,
   Lock,
   Plus,
@@ -42,14 +41,17 @@ import {
   AlarmsView,
   ProfileView,
   TrendsHubView,
+  YieldCropDetailView,
   YieldTabView,
 } from '../components/TabScreens';
+import { TIME_FILTER_OPTIONS } from '../data/farmsSeed';
 import type {
   ActuatorId,
   AttachedSensor,
   ControllerSettings,
   DosingMode,
   ScreenTab,
+  StandardTimeFilter,
 } from '../types/telemetry';
 import { getPlainMetricVerdict } from '../utils/plainEnglish';
 import { clampTargetEc } from '../utils/security';
@@ -114,6 +116,7 @@ export const AutogrowMobileApp: React.FC = () => {
   const SCREEN_LABELS: Record<ScreenTab, string> = {
     trends: 'Trends',
     yield: 'Yield',
+    yield_crop: 'Crop Records',
     farms: 'Farms',
     alarms: 'Alarms',
     profile: 'Profile',
@@ -129,6 +132,7 @@ export const AutogrowMobileApp: React.FC = () => {
     controllers: 'facilities',
     link_controller: 'controllers',
     controller_detail: 'controllers',
+    yield_crop: 'yield',
   };
 
   const [activeScreen, setActiveScreen] = useState<ScreenTab>('farms');
@@ -140,12 +144,15 @@ export const AutogrowMobileApp: React.FC = () => {
   const [targetEC, setTargetEC] = useState<number>(setpoint.target_ec || 1.8);
   const [lastDoseMsg, setLastDoseMsg] = useState<string>('12 mins ago');
   const [showControllerConfig, setShowControllerConfig] = useState<boolean>(false);
-  const [fabSide, setFabSide] = useState<'right' | 'left'>('right');
-  const [dockSideNotice, setDockSideNotice] = useState<string | null>(null);
-  const [showDockQuickFilter, setShowDockQuickFilter] = useState<boolean>(false);
-  const [trendsTimeframe, setTrendsTimeframe] = useState<'24H' | '7D'>('24H');
-  const [alarmsTimeframe, setAlarmsTimeframe] = useState<'24H' | '7D'>('24H');
-  const [yieldPeriod, setYieldPeriod] = useState<'Month' | 'Quarter' | 'Year'>('Month');
+  const [showFilterModal, setShowFilterModal] = useState<boolean>(false);
+  const [trendsFarmId, setTrendsFarmId] = useState<string>(farms[0]?.id || '');
+  const [trendsTimeframe, setTrendsTimeframe] = useState<StandardTimeFilter>('24H');
+  const [yieldFarmId, setYieldFarmId] = useState<string>(farms[0]?.id || '');
+  const [yieldCropFilter, setYieldCropFilter] = useState<string>('ALL');
+  const [yieldTimeframe, setYieldTimeframe] = useState<StandardTimeFilter>('30D');
+  const [activeYieldCrop, setActiveYieldCrop] = useState<string>('');
+  const [alarmsFarmId, setAlarmsFarmId] = useState<string>('ALL');
+  const [alarmsTimeframe, setAlarmsTimeframe] = useState<StandardTimeFilter>('24H');
   const openConfigOnEntryRef = useRef<boolean>(false);
 
   const isDeepScreen = !ROOT_TABS.includes(activeScreen);
@@ -156,6 +163,14 @@ export const AutogrowMobileApp: React.FC = () => {
 
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const containerWidthRef = useRef<number>(390);
+  const containerHeightRef = useRef<number>(760);
+  const [dockPos, setDockPos] = useState<{ right: number; bottom: number }>({
+    right: 14,
+    bottom: 72,
+  });
+  const dockPosRef = useRef(dockPos);
+  dockPosRef.current = dockPos;
+  const dragStartDockRef = useRef(dockPos);
   const isDeepRef = useRef<boolean>(isDeepScreen);
   isDeepRef.current = isDeepScreen;
 
@@ -191,7 +206,7 @@ export const AutogrowMobileApp: React.FC = () => {
   useEffect(() => {
     setShowAddFacilityForm(false);
     setShowAddHarvestForm(false);
-    setShowDockQuickFilter(false);
+    setShowFilterModal(false);
     scrollRef.current?.scrollTo({ y: 0, animated: false });
   }, [activeScreen]);
 
@@ -331,17 +346,22 @@ export const AutogrowMobileApp: React.FC = () => {
     gateways.find((g) => g.id === selectedController.intelliLinkId) || gateways[0];
   const totalAlarmsBadge =
     activeAlarms.length + thresholdBreaches.length + unconfiguredAlarmDevices.length;
-
-  const flipDockSide = () => {
-    setFabSide((prev) => {
-      const next = prev === 'right' ? 'left' : 'right';
-      setDockSideNotice(
-        `Dock moved to ${next === 'left' ? 'Bottom-Left' : 'Bottom-Right'} (hold again to swap)`
-      );
-      setTimeout(() => setDockSideNotice(null), 2000);
-      return next;
-    });
-  };
+  const dockPanResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponder: (_, g) => Math.hypot(g.dx, g.dy) > 6,
+      onPanResponderGrant: () => {
+        dragStartDockRef.current = dockPosRef.current;
+      },
+      onPanResponderMove: (_, g) => {
+        const maxRight = Math.max(12, containerWidthRef.current - 58);
+        const maxBottom = Math.max(72, containerHeightRef.current - 132);
+        const nextRight = Math.max(10, Math.min(maxRight, dragStartDockRef.current.right - g.dx));
+        const nextBottom = Math.max(68, Math.min(maxBottom, dragStartDockRef.current.bottom - g.dy));
+        setDockPos({ right: nextRight, bottom: nextBottom });
+      },
+    })
+  ).current;
 
   const hasScreenFilter = ['trends', 'yield', 'alarms'].includes(activeScreen);
 
@@ -378,10 +398,10 @@ export const AutogrowMobileApp: React.FC = () => {
           label: 'Scan QR / Link Controller',
           onPress: () => navigateTo('link_controller'),
         };
-      case 'yield':
+      case 'yield_crop':
         return {
           open: showAddHarvestForm,
-          label: showAddHarvestForm ? 'Close Harvest Calculator' : 'Record Harvest Batch',
+          label: showAddHarvestForm ? 'Close Yield Form' : 'Create Yield Record',
           onPress: () => {
             setShowAddHarvestForm((v) => {
               const next = !v;
@@ -398,7 +418,7 @@ export const AutogrowMobileApp: React.FC = () => {
   const scrollPaddingStyle =
     isDeepScreen && fabAddConfig
       ? styles.scrollContentDualFab
-      : isDeepScreen || fabAddConfig
+      : isDeepScreen || fabAddConfig || hasScreenFilter
         ? styles.scrollContentDeep
         : styles.scrollContent;
 
@@ -408,6 +428,7 @@ export const AutogrowMobileApp: React.FC = () => {
         style={[styles.phoneContainer, isWideWeb && styles.phoneDesktopFrame]}
         onLayout={(e) => {
           containerWidthRef.current = e.nativeEvent.layout.width;
+          containerHeightRef.current = e.nativeEvent.layout.height;
         }}
         {...swipeResponder.panHandlers}
       >
@@ -420,9 +441,9 @@ export const AutogrowMobileApp: React.FC = () => {
           {activeScreen === 'trends' && (
             <TrendsHubView
               farms={farms}
+              selectedFarmId={trendsFarmId || farms[0]?.id || ''}
+              timeframe={trendsTimeframe}
               gateways={gateways}
-              timeframeOverride={trendsTimeframe}
-              onTimeframeChange={setTrendsTimeframe}
               onInspectFacility={(farmId, facilityId) => {
                 selectFarm(farmId);
                 selectFacility(facilityId);
@@ -431,20 +452,35 @@ export const AutogrowMobileApp: React.FC = () => {
             />
           )}
 
-          {/* ================= TAB 2: YIELD CALCULATOR, LOG CRUD & AI RECIPES ================= */}
+          {/* ================= TAB 2: YIELD OVERVIEW (COLLAPSIBLE PER CROP -> OPEN CROP PAGE) ================= */}
           {activeScreen === 'yield' && (
             <YieldTabView
               farms={farms}
+              selectedFarmId={yieldFarmId || farms[0]?.id || ''}
+              cropFilter={yieldCropFilter}
+              timeframe={yieldTimeframe}
               batches={yieldBatches}
               cropRecipes={cropRecipes}
+              onOpenCropDetail={(cropName) => {
+                setActiveYieldCrop(cropName);
+                navigateTo('yield_crop');
+              }}
+              onApplyRecipe={applyRecipeToFacility}
+            />
+          )}
+
+          {/* ================= CROP YIELD DETAIL & RECORD CREATION PAGE ================= */}
+          {activeScreen === 'yield_crop' && (
+            <YieldCropDetailView
+              farm={farms.find((f) => f.id === (yieldFarmId || farms[0]?.id)) || farms[0]}
+              cropName={activeYieldCrop || farms[0]?.facilities[0]?.crop || 'Vine Tomatoes'}
+              timeframe={yieldTimeframe}
+              batches={yieldBatches}
               showRecorder={showAddHarvestForm}
-              onCloseRecorder={() => setShowAddHarvestForm(false)}
+              onToggleRecorder={setShowAddHarvestForm}
               onAddBatch={addYieldBatch}
               onUpdateBatch={updateYieldBatch}
               onDeleteBatch={deleteYieldBatch}
-              onApplyRecipe={applyRecipeToFacility}
-              periodOverride={yieldPeriod}
-              onPeriodChange={setYieldPeriod}
             />
           )}
 
@@ -1313,12 +1349,13 @@ export const AutogrowMobileApp: React.FC = () => {
           {/* ================= TAB 4: ALARMS (ACTIVE, HISTORY & UNCONFIGURED ALERTS) ================= */}
           {activeScreen === 'alarms' && (
             <AlarmsView
+              farms={farms}
+              selectedFarmId={alarmsFarmId}
+              timeframe={alarmsTimeframe}
               activeAlarms={activeAlarms}
               thresholdBreaches={thresholdBreaches}
               unconfiguredDevices={unconfiguredAlarmDevices}
               historicalAlarms={historicalAlarms}
-              timeframeOverride={alarmsTimeframe}
-              onTimeframeChange={setAlarmsTimeframe}
               onAcknowledgeAlarm={acknowledgeAlarm}
               onInspectController={(farmId, facilityId, controllerId, openConfig) => {
                 openConfigOnEntryRef.current = Boolean(openConfig);
@@ -1343,110 +1380,24 @@ export const AutogrowMobileApp: React.FC = () => {
           )}
         </ScrollView>
 
-        {/* Dock Side-Swap Feedback Toast */}
-        {dockSideNotice && (
-          <View style={styles.floatingDockHintBanner} pointerEvents="none">
-            <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#34D399' }}>
-              {dockSideNotice}
-            </Text>
-          </View>
-        )}
-
-        {/* Quick Thumb Filter Drawer (Opened from Grouped Floating Filter Button) */}
-        {showDockQuickFilter && hasScreenFilter && (
-          <View
-            style={[
-              styles.whiteCard,
-              {
-                position: 'absolute',
-                bottom: 124,
-                right: fabSide === 'right' ? 14 : undefined,
-                left: fabSide === 'left' ? 14 : undefined,
-                width: 240,
-                padding: 10,
-                borderColor: '#15803D',
-                zIndex: 24,
-              },
-            ]}
-          >
-            <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#111827', marginBottom: 6 }}>
-              Quick Filter ({SCREEN_LABELS[activeScreen]})
-            </Text>
-            {activeScreen === 'trends' && (
-              <View style={styles.actionPairRow}>
-                {(['24H', '7D'] as const).map((tf) => (
-                  <TouchableOpacity
-                    key={tf}
-                    onPress={() => setTrendsTimeframe(tf)}
-                    style={[styles.presetBtn, trendsTimeframe === tf && styles.presetBtnActive]}
-                  >
-                    <Text style={[styles.presetText, trendsTimeframe === tf && styles.presetTextActive]}>
-                      {tf}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            )}
-            {activeScreen === 'yield' && (
-              <View style={styles.presetRow}>
-                {(['Month', 'Quarter', 'Year'] as const).map((p) => (
-                  <TouchableOpacity
-                    key={p}
-                    onPress={() => setYieldPeriod(p)}
-                    style={[styles.presetBtn, yieldPeriod === p && styles.presetBtnActive]}
-                  >
-                    <Text style={[styles.presetText, yieldPeriod === p && styles.presetTextActive]}>
-                      {p}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            )}
-            {activeScreen === 'alarms' && (
-              <View style={styles.actionPairRow}>
-                {(['24H', '7D'] as const).map((tf) => (
-                  <TouchableOpacity
-                    key={tf}
-                    onPress={() => setAlarmsTimeframe(tf)}
-                    style={[styles.presetBtn, alarmsTimeframe === tf && styles.presetBtnActive]}
-                  >
-                    <Text style={[styles.presetText, alarmsTimeframe === tf && styles.presetTextActive]}>
-                      {tf}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            )}
-          </View>
-        )}
-
-        {/* Grouped Floating Dock (Filter + Back + Add/QR together · Long-press anywhere on dock to move Left/Right) */}
+        {/* Invisible Draggable Vertical Floating Container (Max 2 Buttons · Default Bottom-Right) */}
         {(isDeepScreen || fabAddConfig || hasScreenFilter) && (
           <View
             testID="floating-dock"
+            {...dockPanResponder.panHandlers}
             style={[
               styles.floatingCluster,
-              fabSide === 'left' && styles.floatingClusterLeft,
+              {
+                right: dockPos.right,
+                bottom: dockPos.bottom,
+              },
             ]}
           >
-            <TouchableOpacity
-              testID="floating-dock-grip"
-              accessibilityLabel="Long press to move floating dock left or right"
-              onLongPress={flipDockSide}
-              delayLongPress={400}
-              activeOpacity={0.85}
-              style={{ paddingHorizontal: 2, paddingVertical: 6, justifyContent: 'center' }}
-            >
-              <GripVertical size={14} color="#94A3B8" />
-            </TouchableOpacity>
-
             {isDeepScreen && (
               <TouchableOpacity
                 testID="floating-back-btn"
                 accessibilityLabel={`Back to ${SCREEN_LABELS[previousScreen]}`}
                 onPress={goBack}
-                onLongPress={flipDockSide}
-                delayLongPress={400}
                 activeOpacity={0.85}
                 style={styles.floatingBackPill}
               >
@@ -1454,17 +1405,15 @@ export const AutogrowMobileApp: React.FC = () => {
               </TouchableOpacity>
             )}
 
-            {hasScreenFilter && (
+            {!isDeepScreen && hasScreenFilter && (
               <TouchableOpacity
                 testID="floating-filter-btn"
                 accessibilityLabel="Filter view"
-                onPress={() => setShowDockQuickFilter((v) => !v)}
-                onLongPress={flipDockSide}
-                delayLongPress={400}
+                onPress={() => setShowFilterModal((v) => !v)}
                 activeOpacity={0.85}
                 style={[
                   styles.floatingFilterBtn,
-                  showDockQuickFilter && styles.floatingFilterBtnActive,
+                  showFilterModal && styles.floatingFilterBtnActive,
                 ]}
               >
                 <SlidersHorizontal size={18} color="#FFFFFF" />
@@ -1476,8 +1425,6 @@ export const AutogrowMobileApp: React.FC = () => {
                 testID="floating-add-btn"
                 accessibilityLabel={fabAddConfig.label}
                 onPress={fabAddConfig.onPress}
-                onLongPress={flipDockSide}
-                delayLongPress={400}
                 activeOpacity={0.85}
                 style={[
                   styles.floatingAddBtn,
@@ -1501,7 +1448,7 @@ export const AutogrowMobileApp: React.FC = () => {
           {(
             [
               { id: 'trends', label: 'Trends', Icon: Activity, match: ['trends'] },
-              { id: 'yield', label: 'Yield', Icon: TrendingUp, match: ['yield'] },
+              { id: 'yield', label: 'Yield', Icon: TrendingUp, match: ['yield', 'yield_crop'] },
               {
                 id: 'farms',
                 label: 'Farms',
@@ -1540,6 +1487,165 @@ export const AutogrowMobileApp: React.FC = () => {
           })}
         </View>
       </View>
+
+      {/* Unified Filter Modal (Standard Farm + Product + Time Window across Trends / Yield / Alarms) */}
+      <Modal
+        transparent
+        visible={showFilterModal && hasScreenFilter}
+        animationType="none"
+        onRequestClose={() => setShowFilterModal(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalBox, { gap: 12 }]}>
+            <View style={styles.rowBetweenCenter}>
+              <Text style={styles.modalTitle}>Filter {SCREEN_LABELS[activeScreen]}</Text>
+              <TouchableOpacity
+                onPress={() => setShowFilterModal(false)}
+                style={styles.crumbChip}
+              >
+                <Text style={styles.crumbChipText}>Close</Text>
+              </TouchableOpacity>
+            </View>
+
+            {/* Farm Selector */}
+            <View style={{ gap: 6 }}>
+              <Text style={styles.inputLabel}>Farm</Text>
+              <View style={styles.presetRow}>
+                {activeScreen === 'alarms' && (
+                  <TouchableOpacity
+                    onPress={() => setAlarmsFarmId('ALL')}
+                    style={[styles.presetBtn, alarmsFarmId === 'ALL' && styles.presetBtnActive]}
+                  >
+                    <Text
+                      style={[
+                        styles.presetText,
+                        alarmsFarmId === 'ALL' && styles.presetTextActive,
+                      ]}
+                    >
+                      All Farms
+                    </Text>
+                  </TouchableOpacity>
+                )}
+                {farms.map((f) => {
+                  const currentFarmId =
+                    activeScreen === 'trends'
+                      ? trendsFarmId
+                      : activeScreen === 'yield'
+                        ? yieldFarmId
+                        : alarmsFarmId;
+                  const active = currentFarmId === f.id;
+                  return (
+                    <TouchableOpacity
+                      key={f.id}
+                      onPress={() => {
+                        if (activeScreen === 'trends') setTrendsFarmId(f.id);
+                        else if (activeScreen === 'yield') {
+                          setYieldFarmId(f.id);
+                          setYieldCropFilter('ALL');
+                        } else setAlarmsFarmId(f.id);
+                      }}
+                      style={[styles.presetBtn, active && styles.presetBtnActive]}
+                    >
+                      <Text style={[styles.presetText, active && styles.presetTextActive]}>
+                        {f.name.split(' ')[0]}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+
+            {/* Yield Product / Crop Selector */}
+            {activeScreen === 'yield' && (() => {
+              const targetFarm = farms.find((f) => f.id === yieldFarmId) || farms[0];
+              const cropOpts = Array.from(
+                new Set([
+                  ...targetFarm.facilities
+                    .filter((fac) => fac.metrics.ec > 0)
+                    .map((fac) => fac.crop)
+                    .filter(Boolean),
+                  ...yieldBatches.filter((b) => b.farmId === targetFarm.id).map((b) => b.crop),
+                ])
+              );
+              return (
+                <View style={{ gap: 6 }}>
+                  <Text style={styles.inputLabel}>Product / Crop</Text>
+                  <View style={styles.presetRow}>
+                    <TouchableOpacity
+                      onPress={() => setYieldCropFilter('ALL')}
+                      style={[
+                        styles.presetBtn,
+                        yieldCropFilter === 'ALL' && styles.presetBtnActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.presetText,
+                          yieldCropFilter === 'ALL' && styles.presetTextActive,
+                        ]}
+                      >
+                        All Crops
+                      </Text>
+                    </TouchableOpacity>
+                    {cropOpts.map((cName) => {
+                      const active = yieldCropFilter === cName;
+                      return (
+                        <TouchableOpacity
+                          key={cName}
+                          onPress={() => setYieldCropFilter(cName)}
+                          style={[styles.presetBtn, active && styles.presetBtnActive]}
+                        >
+                          <Text style={[styles.presetText, active && styles.presetTextActive]}>
+                            {cName}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
+                </View>
+              );
+            })()}
+
+            {/* Standardized Time Window Across All Tabs */}
+            <View style={{ gap: 6 }}>
+              <Text style={styles.inputLabel}>Time Window</Text>
+              <View style={styles.presetRow}>
+                {TIME_FILTER_OPTIONS.map((opt) => {
+                  const activeTf =
+                    activeScreen === 'trends'
+                      ? trendsTimeframe
+                      : activeScreen === 'yield'
+                        ? yieldTimeframe
+                        : alarmsTimeframe;
+                  const active = activeTf === opt.id;
+                  return (
+                    <TouchableOpacity
+                      key={opt.id}
+                      onPress={() => {
+                        if (activeScreen === 'trends') setTrendsTimeframe(opt.id);
+                        else if (activeScreen === 'yield') setYieldTimeframe(opt.id);
+                        else setAlarmsTimeframe(opt.id);
+                      }}
+                      style={[styles.presetBtn, active && styles.presetBtnActive]}
+                    >
+                      <Text style={[styles.presetText, active && styles.presetTextActive]}>
+                        {opt.label}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+
+            <TouchableOpacity
+              style={styles.primaryEmeraldBtn}
+              onPress={() => setShowFilterModal(false)}
+            >
+              <Text style={styles.primaryDarkBtnText}>Apply Filter</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
 
       {/* Two-Step Hardware Safety Confirmation Modal */}
       <Modal

@@ -1,6 +1,7 @@
 export type ScreenTab =
   | 'trends'
   | 'yield'
+  | 'yield_crop'
   | 'farms'
   | 'alarms'
   | 'profile'
@@ -9,6 +10,8 @@ export type ScreenTab =
   | 'controller_detail'
   | 'add_farm'
   | 'link_controller';
+
+export type StandardTimeFilter = '24H' | '7D' | '30D' | '90D' | '12M';
 
 export type ActuatorId =
   | 'pump-nutrient-a'
@@ -158,6 +161,8 @@ export interface FarmEstate {
   crop: string;
   visualKind: 'glasshouse' | 'polybay';
   isActive: boolean;
+  gridCols?: number;
+  gridRows?: number;
   facilities: FacilityNode[];
 }
 

@@ -12,8 +12,30 @@ import type {
   IntelliLinkGateway,
   OperatorProfile,
   SiteTask,
+  StandardTimeFilter,
   YieldBatchRecord,
 } from '../types/telemetry';
+
+export const TIME_FILTER_OPTIONS: readonly {
+  id: StandardTimeFilter;
+  label: string;
+  shortLabel: string;
+  maxDays: number;
+}[] = [
+  { id: '24H', label: 'Last 24 Hours', shortLabel: '24H', maxDays: 1 },
+  { id: '7D', label: 'Last 7 Days', shortLabel: '7D', maxDays: 7 },
+  { id: '30D', label: 'Last 30 Days', shortLabel: '30D', maxDays: 35 },
+  { id: '90D', label: 'Last 90 Days', shortLabel: '90D', maxDays: 95 },
+  { id: '12M', label: 'Last 12 Months', shortLabel: '12M', maxDays: 370 },
+];
+
+export function getTimeFilterLabel(tf: StandardTimeFilter): string {
+  return TIME_FILTER_OPTIONS.find((opt) => opt.id === tf)?.label || 'Last 24 Hours';
+}
+
+export function getTimeFilterMaxDays(tf: StandardTimeFilter): number {
+  return TIME_FILTER_OPTIONS.find((opt) => opt.id === tf)?.maxDays ?? 35;
+}
 
 export const FACILITY_TYPE_LABELS: Record<FacilityType, string> = {
   greenhouse: 'Venlo Glasshouse',
@@ -605,6 +627,8 @@ export const INITIAL_FARMS_DATA: FarmEstate[] = [
     crop: 'Vine Tomatoes & Snack Peppers',
     visualKind: 'glasshouse',
     isActive: true,
+    gridCols: 12,
+    gridRows: 10,
     facilities: [
       buildFacility({
         id: 'greenhouse-1',
@@ -850,6 +874,8 @@ export const INITIAL_FARMS_DATA: FarmEstate[] = [
     crop: 'Alpine Strawberries & Japanese Melons',
     visualKind: 'polybay',
     isActive: true,
+    gridCols: 16,
+    gridRows: 12,
     facilities: [
       buildFacility({
         id: 'poly-1',
@@ -963,6 +989,8 @@ export const INITIAL_FARMS_DATA: FarmEstate[] = [
     crop: 'Seedling Nursery & Microgreens',
     visualKind: 'glasshouse',
     isActive: true,
+    gridCols: 14,
+    gridRows: 10,
     facilities: [
       buildFacility({
         id: 'nursery-chamber-1',

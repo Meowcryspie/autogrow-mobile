@@ -192,9 +192,6 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
           (sum, fac) => sum + fac.controllers.length,
           0
         );
-        const hasUnconfiguredAlarm = farm.facilities.some((fac) =>
-          fac.controllers.some((c) => c.alarmConfigured === false)
-        );
         const attnCtrlCount = farm.facilities.reduce(
           (sum, fac) =>
             sum +
@@ -226,9 +223,13 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
 
         return (
           <View key={farm.id} style={styles.farmCard}>
-            {/* Unclickable fixed-size blueprint visual generated from Console Web design */}
+            {/* Unclickable fixed-size 2.5D Console Web isometric farm snapshot */}
             <View pointerEvents="none" style={styles.farmArtWrap}>
-              <FarmDesignSvg facilities={blueprintFacilities} />
+              <FarmDesignSvg
+                facilities={blueprintFacilities}
+                gridCols={farm.gridCols}
+                gridRows={farm.gridRows}
+              />
             </View>
 
             <TouchableOpacity
@@ -237,27 +238,20 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
               style={{ gap: 6 }}
             >
               <View style={styles.rowBetweenCenter}>
-                <View style={styles.rowGap8}>
-                  <View
+                <View
+                  style={[
+                    styles.pillBadge,
+                    { backgroundColor: hasAttention ? '#FEF3C7' : '#DCFCE7' },
+                  ]}
+                >
+                  <Text
                     style={[
-                      styles.pillBadge,
-                      { backgroundColor: hasAttention ? '#FEF3C7' : '#DCFCE7' },
+                      styles.pillBadgeText,
+                      { color: hasAttention ? '#B45309' : '#15803D' },
                     ]}
                   >
-                    <Text
-                      style={[
-                        styles.pillBadgeText,
-                        { color: hasAttention ? '#B45309' : '#15803D' },
-                      ]}
-                    >
-                      {hasAttention ? `${attnCtrlCount} ATTENTION` : 'ALL ONLINE'}
-                    </Text>
-                  </View>
-                  {hasUnconfiguredAlarm && (
-                    <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#B45309' }}>
-                      Alarm not set
-                    </Text>
-                  )}
+                    {hasAttention ? `${attnCtrlCount} ATTENTION` : 'ALL ONLINE'}
+                  </Text>
                 </View>
                 <Text style={styles.mutedSmall}>{farm.location}</Text>
               </View>
@@ -516,9 +510,10 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
       )}
 
       {farm.facilities.map((fac) => {
-        const alertCount = fac.controllers.filter((c) => c.status === 'ATTENTION').length;
-        const unconfiguredCount = fac.controllers.filter((c) => c.alarmConfigured === false).length;
-        const hasAttention = alertCount > 0 || unconfiguredCount > 0;
+        const attnCountFac = fac.controllers.filter(
+          (c) => c.status === 'ATTENTION' || c.alarmConfigured === false
+        ).length;
+        const hasAttention = attnCountFac > 0;
         const isEditing = editingFacId === fac.id;
         return (
           <View key={fac.id} style={styles.listCard}>
@@ -540,17 +535,10 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
                   </Text>
                 </View>
                 <View style={styles.rowGap8}>
-                  {alertCount > 0 && (
+                  {hasAttention && (
                     <View style={[styles.pillBadge, { backgroundColor: '#FEF3C7' }]}>
                       <Text style={[styles.pillBadgeText, { color: '#B45309' }]}>
-                        {alertCount} ALERT
-                      </Text>
-                    </View>
-                  )}
-                  {unconfiguredCount > 0 && (
-                    <View style={[styles.pillBadge, { backgroundColor: '#FEF3C7' }]}>
-                      <Text style={[styles.pillBadgeText, { color: '#B45309' }]}>
-                        ATTENTION · ALARM NOT SET
+                        {attnCountFac} ATTENTION
                       </Text>
                     </View>
                   )}

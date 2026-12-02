@@ -1,6 +1,6 @@
 import React from 'react';
 import { View } from 'react-native';
-import Svg, { Path, Polygon, Ellipse, Line, G, Rect, Text as SvgText } from 'react-native-svg';
+import Svg, { Circle, Ellipse, G, Line, Path, Polygon, Rect, Text as SvgText } from 'react-native-svg';
 
 const U = 22;
 const ORIGIN_X = 159;
@@ -411,101 +411,256 @@ export interface FarmDesignBlueprintFacility {
   hasAttention?: boolean;
 }
 
-export const FarmDesignSvg: React.FC<{ facilities: FarmDesignBlueprintFacility[] }> = ({
-  facilities,
-}) => {
-  const w = 320;
-  const h = 132;
+function isoTileToScreen(
+  tx: number,
+  ty: number,
+  z: number,
+  cols: number,
+  rows: number
+): [number, number] {
+  const originX = 540;
+  const originY = 115 - (cols + rows - 22) * 5;
+  const x = originX + (tx - ty) * 32;
+  const y = originY + (tx + ty) * 16 - z;
+  return [Math.round(x * 10) / 10, Math.round(y * 10) / 10];
+}
+
+export const FarmDesignSvg: React.FC<{
+  facilities: FarmDesignBlueprintFacility[];
+  gridCols?: number;
+  gridRows?: number;
+}> = ({ facilities, gridCols: propCols, gridRows: propRows }) => {
   const normalized = facilities.map((fac, idx) => ({
     id: fac.id,
     type: fac.type,
-    x: fac.tileX ?? (idx % 3) * 5 + 1,
-    y: fac.tileY ?? Math.floor(idx / 3) * 4 + 1,
-    wt: fac.wTiles ?? 4,
-    ht: fac.hTiles ?? 3,
+    tileX: fac.tileX ?? (idx % 2) * 5 + 1,
+    tileY: fac.tileY ?? Math.floor(idx / 2) * 4 + 1,
+    wTiles: fac.wTiles ?? 4,
+    hTiles: fac.hTiles ?? 3,
     hasAttention: Boolean(fac.hasAttention),
   }));
 
-  const minX = normalized.length > 0 ? Math.min(...normalized.map((n) => n.x)) : 0;
-  const minY = normalized.length > 0 ? Math.min(...normalized.map((n) => n.y)) : 0;
-  const maxX = normalized.length > 0 ? Math.max(...normalized.map((n) => n.x + n.wt)) : 12;
-  const maxY = normalized.length > 0 ? Math.max(...normalized.map((n) => n.y + n.ht)) : 8;
+  const maxStructureX = normalized.reduce((m, s) => Math.max(m, s.tileX + s.wTiles), 10);
+  const maxStructureY = normalized.reduce((m, s) => Math.max(m, s.tileY + s.hTiles), 8);
+  const cols = propCols ?? Math.max(12, maxStructureX + 1);
+  const rows = propRows ?? Math.max(10, maxStructureY + 1);
 
-  const spanX = Math.max(4, maxX - minX);
-  const spanY = Math.max(4, maxY - minY);
-  const padX = 18;
-  const padY = 14;
-  const scale = Math.min((w - padX * 2) / spanX, (h - padY * 2) / spanY);
-  const offsetX = (w - spanX * scale) / 2;
-  const offsetY = (h - spanY * scale) / 2;
+  const pTop0 = isoTileToScreen(0, 0, 0, cols, rows);
+  const pTop1 = isoTileToScreen(cols, 0, 0, cols, rows);
+  const pTop2 = isoTileToScreen(cols, rows, 0, cols, rows);
+  const pTop3 = isoTileToScreen(0, rows, 0, cols, rows);
+  const slabDepth = 18;
+  const pBot1 = isoTileToScreen(cols, 0, -slabDepth, cols, rows);
+  const pBot2 = isoTileToScreen(cols, rows, -slabDepth, cols, rows);
+  const pBot3 = isoTileToScreen(0, rows, -slabDepth, cols, rows);
+
+  // Tight bounding box across the 2.5D slab and max ridge height so any estate fills the card cleanly
+  const topPeak = isoTileToScreen(0, 0, 58, cols, rows);
+  const minX = Math.min(pTop3[0], pBot3[0], pTop0[0]) - 18;
+  const maxX = Math.max(pTop1[0], pBot1[0], pTop2[0]) + 18;
+  const minY = Math.min(topPeak[1], pTop0[1] - 42) - 10;
+  const maxY = pBot2[1] + 16;
+  const vbW = Math.max(120, maxX - minX);
+  const vbH = Math.max(80, maxY - minY);
+
+  // Painter's order from back-top to front-bottom
+  const sorted = [...normalized].sort(
+    (a, b) => a.tileX + a.tileY + (a.wTiles + a.hTiles) * 0.5 - (b.tileX + b.tileY + (b.wTiles + b.hTiles) * 0.5)
+  );
+
+  const renderTree = (key: string, tx: number, ty: number) => {
+    const base = isoTileToScreen(tx + 0.5, ty + 0.5, 0, cols, rows);
+    const mid = isoTileToScreen(tx + 0.5, ty + 0.5, 14, cols, rows);
+    const tip = isoTileToScreen(tx + 0.5, ty + 0.5, 25, cols, rows);
+    return (
+      <G key={key}>
+        <Ellipse cx={base[0]} cy={base[1]} rx={6.5} ry={3.5} fill="rgba(15, 23, 42, 0.14)" />
+        <Line x1={base[0]} y1={base[1]} x2={mid[0]} y2={mid[1]} stroke="#78350F" strokeWidth={2.2} />
+        <Polygon points={`${base[0] - 7.5},${base[1] - 4} ${base[0] + 7.5},${base[1] - 4} ${mid[0]},${mid[1] - 7}`} fill="#15803D" stroke="#166534" strokeWidth={0.5} />
+        <Polygon points={`${mid[0] - 5.5},${mid[1] - 2} ${mid[0] + 5.5},${mid[1] - 2} ${tip[0]},${tip[1]}`} fill="#22C55E" stroke="#15803D" strokeWidth={0.5} />
+      </G>
+    );
+  };
 
   return (
     <View style={{ width: '100%', height: '100%' }}>
-      <Svg viewBox={`0 0 ${w} ${h}`} width="100%" height="100%" preserveAspectRatio="xMidYMid meet">
-        <Rect x={0} y={0} width={w} height={h} fill="#0F172A" />
-        {/* CAD Site Grid Hairlines */}
-        {[0.2, 0.4, 0.6, 0.8].map((r) => (
-          <Line key={`gx-${r}`} x1={w * r} y1={0} x2={w * r} y2={h} stroke="#1E293B" strokeWidth={0.8} />
-        ))}
-        {[0.25, 0.5, 0.75].map((r) => (
-          <Line key={`gy-${r}`} x1={0} y1={h * r} x2={w} y2={h * r} stroke="#1E293B" strokeWidth={0.8} />
-        ))}
+      <Svg
+        viewBox={`${minX.toFixed(1)} ${minY.toFixed(1)} ${vbW.toFixed(1)} ${vbH.toFixed(1)}`}
+        width="100%"
+        height="100%"
+        preserveAspectRatio="xMidYMid meet"
+      >
+        <Rect x={minX} y={minY} width={vbW} height={vbH} fill="#F1F5F9" />
 
-        {normalized.map((item) => {
-          const rx = offsetX + (item.x - minX) * scale;
-          const ry = offsetY + (item.y - minY) * scale;
-          const rw = Math.max(12, item.wt * scale - 2);
-          const rh = Math.max(10, item.ht * scale - 2);
-          const stroke = item.hasAttention ? '#F59E0B' : '#34D399';
+        {/* Console Web 2.5D Isometric Ground Slab */}
+        <Polygon points={`${ptStr(pTop1)} ${ptStr(pTop2)} ${ptStr(pBot2)} ${ptStr(pBot1)}`} fill="#CBD5E1" stroke="#94A3B8" strokeWidth={0.9} />
+        <Polygon points={`${ptStr(pTop3)} ${ptStr(pTop2)} ${ptStr(pBot2)} ${ptStr(pBot3)}`} fill="#94A3B8" stroke="#64748B" strokeWidth={0.9} />
+        <Polygon points={`${ptStr(pTop0)} ${ptStr(pTop1)} ${ptStr(pTop2)} ${ptStr(pTop3)}`} fill="#F8FAFC" stroke="#CBD5E1" strokeWidth={1.2} />
 
-          if (item.type === 'silos' || item.type === 'water_tank') {
-            const cy = ry + rh / 2;
-            const rTank = Math.min(rw / 4.4, rh / 2.3);
+        {/* Subtle 2-tile Isometric Grid Lines */}
+        {Array.from({ length: cols + 1 }).map((_, cx) => {
+          if (cx % 2 !== 0) return null;
+          const a = isoTileToScreen(cx, 0, 0, cols, rows);
+          const b = isoTileToScreen(cx, rows, 0, cols, rows);
+          return <Line key={`gx-${cx}`} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke="#E2E8F0" strokeWidth={0.7} />;
+        })}
+        {Array.from({ length: rows + 1 }).map((_, cy) => {
+          if (cy % 2 !== 0) return null;
+          const a = isoTileToScreen(0, cy, 0, cols, rows);
+          const b = isoTileToScreen(cols, cy, 0, cols, rows);
+          return <Line key={`gy-${cy}`} x1={a[0]} y1={a[1]} x2={b[0]} y2={b[1]} stroke="#E2E8F0" strokeWidth={0.7} />;
+        })}
+
+        {/* Concrete Access Roadway across y = 4..5 */}
+        {rows >= 6 &&
+          Array.from({ length: cols }).map((_, rx) => {
+            const rA = isoTileToScreen(rx, 4, 0.5, cols, rows);
+            const rB = isoTileToScreen(rx + 1, 4, 0.5, cols, rows);
+            const rC = isoTileToScreen(rx + 1, 5, 0.5, cols, rows);
+            const rD = isoTileToScreen(rx, 5, 0.5, cols, rows);
+            const mA = isoTileToScreen(rx + 0.2, 4.5, 0.6, cols, rows);
+            const mB = isoTileToScreen(rx + 0.8, 4.5, 0.6, cols, rows);
             return (
-              <G key={item.id}>
-                <Rect x={rx} y={ry} width={rw} height={rh} rx={4} fill="#1E293B" stroke={item.hasAttention ? '#F59E0B' : '#38BDF8'} strokeWidth={1.1} />
-                <Ellipse cx={rx + rw * 0.33} cy={cy} rx={rTank} ry={rTank} fill="#0EA5E9" stroke="#BAE6FD" strokeWidth={0.9} />
-                <Ellipse cx={rx + rw * 0.68} cy={cy} rx={rTank} ry={rTank} fill="#0284C7" stroke="#BAE6FD" strokeWidth={0.9} />
+              <G key={`road-${rx}`}>
+                <Polygon points={`${ptStr(rA)} ${ptStr(rB)} ${ptStr(rC)} ${ptStr(rD)}`} fill="#E2E8F0" stroke="#CBD5E1" strokeWidth={0.5} />
+                <Line x1={mA[0]} y1={mA[1]} x2={mB[0]} y2={mB[1]} stroke="#FFFFFF" strokeWidth={1.3} />
+              </G>
+            );
+          })}
+
+        {renderTree('tr-1', 0.1, 0.1)}
+        {renderTree('tr-2', cols - 0.9, 0.1)}
+        {renderTree('tr-3', cols - 0.9, rows - 0.9)}
+        {rows >= 6 && renderTree('tr-4', 0.1, 4.9)}
+
+        {/* 2.5D Parametric Isometric Structures matching Console Web */}
+        {sorted.map((s) => {
+          const baseZ = 2;
+          const roofStroke = s.hasAttention ? '#F59E0B' : '#38BDF8';
+
+          if (s.type === 'beds') {
+            const p0 = isoTileToScreen(s.tileX, s.tileY, 1, cols, rows);
+            const p1 = isoTileToScreen(s.tileX + s.wTiles, s.tileY, 1, cols, rows);
+            const p2 = isoTileToScreen(s.tileX + s.wTiles, s.tileY + s.hTiles, 1, cols, rows);
+            const p3 = isoTileToScreen(s.tileX, s.tileY + s.hTiles, 1, cols, rows);
+            const chCount = Math.max(3, s.hTiles * 2);
+            return (
+              <G key={s.id}>
+                <Polygon
+                  points={`${ptStr(p0)} ${ptStr(p1)} ${ptStr(p2)} ${ptStr(p3)}`}
+                  fill="rgba(255, 255, 255, 0.96)"
+                  stroke={s.hasAttention ? '#F59E0B' : '#CBD5E1'}
+                  strokeWidth={1.3}
+                />
+                {Array.from({ length: chCount }).map((_, gi) => {
+                  const sy = s.tileY + (gi + 0.5) * (s.hTiles / chCount);
+                  const gs = isoTileToScreen(s.tileX + 0.12, sy, 2, cols, rows);
+                  const ge = isoTileToScreen(s.tileX + s.wTiles - 0.12, sy, 2, cols, rows);
+                  return <Line key={`ch-${gi}`} x1={gs[0]} y1={gs[1]} x2={ge[0]} y2={ge[1]} stroke="#E2E8F0" strokeWidth={3.2} strokeLinecap="round" />;
+                })}
+                {Array.from({ length: s.wTiles * 2 }).map((_, ci) =>
+                  Array.from({ length: Math.max(2, s.hTiles * 2) }).map((__, rj) => {
+                    const pt = isoTileToScreen(s.tileX + (ci + 0.5) * 0.5, s.tileY + (rj + 0.5) * 0.5, 4.5, cols, rows);
+                    return <Circle key={`cr-${ci}-${rj}`} cx={pt[0]} cy={pt[1]} r={3.1} fill={s.hasAttention ? '#F59E0B' : '#10B981'} stroke="#047857" strokeWidth={0.5} />;
+                  })
+                )}
               </G>
             );
           }
 
-          if (item.type === 'beds') {
+          if (s.type === 'silos' || s.type === 'water_tank') {
+            const p0 = isoTileToScreen(s.tileX, s.tileY, 1, cols, rows);
+            const p1 = isoTileToScreen(s.tileX + s.wTiles, s.tileY, 1, cols, rows);
+            const p2 = isoTileToScreen(s.tileX + s.wTiles, s.tileY + s.hTiles, 1, cols, rows);
+            const p3 = isoTileToScreen(s.tileX, s.tileY + s.hTiles, 1, cols, rows);
+            const t1 = isoTileToScreen(s.tileX + 0.8, s.tileY + s.hTiles / 2, 2, cols, rows);
+            const t2 = isoTileToScreen(s.tileX + s.wTiles - 0.8, s.tileY + s.hTiles / 2, 2, cols, rows);
+            const sh = 40;
             return (
-              <G key={item.id}>
-                <Rect x={rx} y={ry} width={rw} height={rh} rx={3} fill="#143322" stroke={item.hasAttention ? '#F59E0B' : '#4ADE80'} strokeWidth={1.1} />
-                {[0.28, 0.5, 0.72].map((f) => (
-                  <Line key={f} x1={rx + 3} y1={ry + rh * f} x2={rx + rw - 3} y2={ry + rh * f} stroke="#4ADE80" strokeWidth={1.2} opacity={0.8} />
+              <G key={s.id}>
+                <Polygon points={`${ptStr(p0)} ${ptStr(p1)} ${ptStr(p2)} ${ptStr(p3)}`} fill="rgba(226, 232, 240, 0.88)" stroke={s.hasAttention ? '#F59E0B' : '#94A3B8'} strokeWidth={1.1} />
+                {[t1, t2].map((tb, idx) => (
+                  <G key={`tank-${idx}`}>
+                    <Ellipse cx={tb[0]} cy={tb[1]} rx={13} ry={6.5} fill="#64748B" opacity={0.35} />
+                    <Path
+                      d={`M ${tb[0] - 12},${tb[1]} L ${tb[0] - 12},${tb[1] - sh} A 12,6 0 0,1 ${tb[0] + 12},${tb[1] - sh} L ${tb[0] + 12},${tb[1]} A 12,6 0 0,1 ${tb[0] - 12},${tb[1]} Z`}
+                      fill="#CBD5E1"
+                      stroke="#64748B"
+                      strokeWidth={0.8}
+                    />
+                    <Rect x={tb[0] - 5} y={tb[1] - sh + 2} width={5} height={sh - 3} fill="#F1F5F9" opacity={0.55} />
+                    <Ellipse cx={tb[0]} cy={tb[1] - sh} rx={12} ry={6} fill="#E2E8F0" stroke="#94A3B8" strokeWidth={0.8} />
+                    <Rect x={tb[0] - 1} y={tb[1] - sh * 0.72} width={2.2} height={sh * 0.62} rx={1} fill={idx === 0 ? '#38BDF8' : '#F59E0B'} />
+                  </G>
                 ))}
               </G>
             );
           }
 
-          if (item.type === 'headhouse') {
+          if (s.type === 'headhouse') {
+            const hh = 28;
+            const p1 = isoTileToScreen(s.tileX + s.wTiles, s.tileY, baseZ, cols, rows);
+            const p2 = isoTileToScreen(s.tileX + s.wTiles, s.tileY + s.hTiles, baseZ, cols, rows);
+            const p3 = isoTileToScreen(s.tileX, s.tileY + s.hTiles, baseZ, cols, rows);
+            const w0 = isoTileToScreen(s.tileX, s.tileY, hh, cols, rows);
+            const w1 = isoTileToScreen(s.tileX + s.wTiles, s.tileY, hh, cols, rows);
+            const w2 = isoTileToScreen(s.tileX + s.wTiles, s.tileY + s.hTiles, hh, cols, rows);
+            const w3 = isoTileToScreen(s.tileX, s.tileY + s.hTiles, hh, cols, rows);
             return (
-              <G key={item.id}>
-                <Rect x={rx} y={ry} width={rw} height={rh} rx={3} fill="#334155" stroke={item.hasAttention ? '#F59E0B' : '#94A3B8'} strokeWidth={1.2} />
-                <Line x1={rx + 4} y1={ry + 4} x2={rx + rw - 4} y2={ry + rh - 4} stroke="#64748B" strokeWidth={0.8} />
+              <G key={s.id}>
+                <Polygon points={`${ptStr(p1)} ${ptStr(p2)} ${ptStr(w2)} ${ptStr(w1)}`} fill="#E2E8F0" stroke="#94A3B8" strokeWidth={0.9} />
+                <Polygon points={`${ptStr(p3)} ${ptStr(p2)} ${ptStr(w2)} ${ptStr(w3)}`} fill="#CBD5E1" stroke="#94A3B8" strokeWidth={0.9} />
+                <Polygon points={`${ptStr(w0)} ${ptStr(w1)} ${ptStr(w2)} ${ptStr(w3)}`} fill="#F1F5F9" stroke={s.hasAttention ? '#F59E0B' : '#94A3B8'} strokeWidth={1.1} />
               </G>
             );
           }
 
-          if (item.type === 'polyhouse') {
+          if (s.type === 'controller_station') {
+            const c = isoTileToScreen(s.tileX + 0.5, s.tileY + 0.5, baseZ, cols, rows);
             return (
-              <G key={item.id}>
-                <Rect x={rx} y={ry} width={rw} height={rh} rx={6} fill="#164E63" stroke={item.hasAttention ? '#F59E0B' : '#38BDF8'} strokeWidth={1.2} />
-                {[0.25, 0.5, 0.75].map((f) => (
-                  <Line key={f} x1={rx + rw * f} y1={ry + 2} x2={rx + rw * f} y2={ry + rh - 2} stroke="#7DD3FC" strokeWidth={0.8} opacity={0.75} />
-                ))}
+              <G key={s.id}>
+                <Circle cx={c[0]} cy={c[1]} r={11} fill="rgba(241, 245, 249, 0.9)" stroke="#10B981" strokeWidth={1.5} />
+                <Line x1={c[0]} y1={c[1]} x2={c[0]} y2={c[1] - 18} stroke="#475569" strokeWidth={2.2} />
+                <Rect x={c[0] - 8} y={c[1] - 32} width={16} height={14} rx={2.5} fill="#FFFFFF" stroke="#0F172A" strokeWidth={0.9} />
+                <Rect x={c[0] - 5} y={c[1] - 29} width={10} height={5} rx={1} fill="#0F2B1D" />
               </G>
             );
           }
+
+          // Venlo Glasshouse / High-Tunnel Polyhouse
+          const wallH = 34;
+          const ridgeH = 50;
+          const p0 = isoTileToScreen(s.tileX, s.tileY, baseZ, cols, rows);
+          const p1 = isoTileToScreen(s.tileX + s.wTiles, s.tileY, baseZ, cols, rows);
+          const p2 = isoTileToScreen(s.tileX + s.wTiles, s.tileY + s.hTiles, baseZ, cols, rows);
+          const p3 = isoTileToScreen(s.tileX, s.tileY + s.hTiles, baseZ, cols, rows);
+          const w0 = isoTileToScreen(s.tileX, s.tileY, wallH, cols, rows);
+          const w1 = isoTileToScreen(s.tileX + s.wTiles, s.tileY, wallH, cols, rows);
+          const w2 = isoTileToScreen(s.tileX + s.wTiles, s.tileY + s.hTiles, wallH, cols, rows);
+          const w3 = isoTileToScreen(s.tileX, s.tileY + s.hTiles, wallH, cols, rows);
+          const midY1 = s.tileY + s.hTiles * 0.25;
+          const midY2 = s.tileY + s.hTiles * 0.75;
+          const r1s = isoTileToScreen(s.tileX, midY1, ridgeH, cols, rows);
+          const r1e = isoTileToScreen(s.tileX + s.wTiles, midY1, ridgeH, cols, rows);
+          const r2s = isoTileToScreen(s.tileX, midY2, ridgeH, cols, rows);
+          const r2e = isoTileToScreen(s.tileX + s.wTiles, midY2, ridgeH, cols, rows);
+          const mast = isoTileToScreen(s.tileX + s.wTiles / 2, s.tileY + s.hTiles / 2, ridgeH + 14, cols, rows);
 
           return (
-            <G key={item.id}>
-              <Rect x={rx} y={ry} width={rw} height={rh} rx={3} fill="#14532D" stroke={stroke} strokeWidth={1.2} />
-              <Line x1={rx + 2} y1={ry + rh * 0.5} x2={rx + rw - 2} y2={ry + rh * 0.5} stroke="#A7F3D0" strokeWidth={1.1} />
-              <Line x1={rx + rw * 0.5} y1={ry + 2} x2={rx + rw * 0.5} y2={ry + rh - 2} stroke="#6EE7B7" strokeWidth={0.8} opacity={0.5} />
+            <G key={s.id}>
+              <Polygon
+                points={`${ptStr(p0)} ${ptStr(p1)} ${ptStr(p2)} ${ptStr(p3)}`}
+                fill="rgba(240, 253, 244, 0.78)"
+                stroke={s.hasAttention ? '#F59E0B' : '#CBD5E1'}
+                strokeWidth={1.1}
+              />
+              <Polygon points={`${ptStr(p1)} ${ptStr(p2)} ${ptStr(w2)} ${ptStr(w1)}`} fill="rgba(241, 245, 249, 0.68)" stroke="#94A3B8" strokeWidth={0.8} />
+              <Polygon points={`${ptStr(p3)} ${ptStr(p2)} ${ptStr(w2)} ${ptStr(w3)}`} fill="rgba(203, 213, 225, 0.74)" stroke="#64748B" strokeWidth={0.8} />
+              <Polygon points={`${ptStr(w0)} ${ptStr(w1)} ${ptStr(r1e)} ${ptStr(r1s)}`} fill={s.hasAttention ? 'rgba(254, 243, 199, 0.65)' : 'rgba(186, 230, 253, 0.55)'} stroke={roofStroke} strokeWidth={0.9} />
+              <Polygon points={`${ptStr(r1s)} ${ptStr(r1e)} ${ptStr(r2e)} ${ptStr(r2s)}`} fill={s.hasAttention ? 'rgba(253, 230, 138, 0.45)' : 'rgba(224, 242, 254, 0.45)'} stroke={roofStroke} strokeWidth={0.9} />
+              <Polygon points={`${ptStr(r2s)} ${ptStr(r2e)} ${ptStr(w2)} ${ptStr(w3)}`} fill={s.hasAttention ? 'rgba(254, 243, 199, 0.65)' : 'rgba(186, 230, 253, 0.55)'} stroke={roofStroke} strokeWidth={0.9} />
+              <Circle cx={mast[0]} cy={mast[1]} r={6} fill="#0F172A" stroke={s.hasAttention ? '#F59E0B' : '#10B981'} strokeWidth={1.2} />
+              <Circle cx={mast[0]} cy={mast[1]} r={2.2} fill={s.hasAttention ? '#F59E0B' : '#10B981'} />
             </G>
           );
         })}
