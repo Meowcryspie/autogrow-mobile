@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Text, TextInput, TouchableOpacity, View } from 'react-native';
 import {
   CheckSquare,
@@ -642,7 +642,7 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
 interface ControllersListViewProps {
   farm: FarmEstate;
   facility: FacilityNode;
-  selectedControllerId: string;
+  initialExpandedControllerId?: string | null;
   gateways: IntelliLinkGateway[];
   gatewayLogs: GatewayLogEntry[];
   siteTasks: SiteTask[];
@@ -673,7 +673,7 @@ interface ControllersListViewProps {
 export const ControllersListView: React.FC<ControllersListViewProps> = ({
   farm,
   facility,
-  selectedControllerId,
+  initialExpandedControllerId = null,
   gateways,
   gatewayLogs,
   siteTasks,
@@ -685,12 +685,18 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
   onRenameController,
   onDeleteController,
 }) => {
-  const [expandedCtrlId, setExpandedCtrlId] = useState<string | null>(null);
+  const [expandedCtrlId, setExpandedCtrlId] = useState<string | null>(
+    initialExpandedControllerId
+  );
   const [editingCtrlId, setEditingCtrlId] = useState<string | null>(null);
   const [draftLabel, setDraftLabel] = useState('');
   const [ctrlErr, setCtrlErr] = useState<string | null>(null);
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [taskErr, setTaskErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    setExpandedCtrlId(initialExpandedControllerId ?? null);
+  }, [facility.id, initialExpandedControllerId]);
 
   const startEdit = (id: string, currentName: string) => {
     setCtrlErr(null);
@@ -753,7 +759,6 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
       {facility.controllers.map((ctrl) => {
         const isUnconfigured = ctrl.alarmConfigured === false;
         const isAttn = ctrl.status === 'ATTENTION' || isUnconfigured;
-        const isSel = ctrl.id === selectedControllerId;
         const isExpanded = expandedCtrlId === ctrl.id;
         const isEditing = editingCtrlId === ctrl.id;
         const displayName = ctrl.label || ctrl.model;
@@ -769,7 +774,7 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
         return (
           <View
             key={ctrl.id}
-            style={[styles.listCard, isSel && styles.listCardSelected]}
+            style={[styles.listCard, isExpanded && styles.listCardSelected]}
           >
             <TouchableOpacity
               onPress={() => setExpandedCtrlId(isExpanded ? null : ctrl.id)}

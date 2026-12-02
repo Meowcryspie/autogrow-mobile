@@ -4,6 +4,7 @@ import {
   Modal,
   PanResponder,
   Platform,
+  Pressable,
   ScrollView,
   Text,
   TouchableOpacity,
@@ -153,6 +154,7 @@ export const AutogrowMobileApp: React.FC = () => {
   const [activeYieldCrop, setActiveYieldCrop] = useState<string>('');
   const [alarmsFarmId, setAlarmsFarmId] = useState<string>('ALL');
   const [alarmsTimeframe, setAlarmsTimeframe] = useState<StandardTimeFilter>('24H');
+  const [expandedCtrlOnEntry, setExpandedCtrlOnEntry] = useState<string | null>(null);
   const openConfigOnEntryRef = useRef<boolean>(false);
 
   const isDeepScreen = !ROOT_TABS.includes(activeScreen);
@@ -354,8 +356,8 @@ export const AutogrowMobileApp: React.FC = () => {
         dragStartDockRef.current = dockPosRef.current;
       },
       onPanResponderMove: (_, g) => {
-        const maxRight = Math.max(12, containerWidthRef.current - 58);
-        const maxBottom = Math.max(72, containerHeightRef.current - 132);
+        const maxRight = Math.max(12, containerWidthRef.current - 76);
+        const maxBottom = Math.max(72, containerHeightRef.current - 172);
         const nextRight = Math.max(10, Math.min(maxRight, dragStartDockRef.current.right - g.dx));
         const nextBottom = Math.max(68, Math.min(maxBottom, dragStartDockRef.current.bottom - g.dy));
         setDockPos({ right: nextRight, bottom: nextBottom });
@@ -444,9 +446,10 @@ export const AutogrowMobileApp: React.FC = () => {
               selectedFarmId={trendsFarmId || farms[0]?.id || ''}
               timeframe={trendsTimeframe}
               gateways={gateways}
-              onInspectFacility={(farmId, facilityId) => {
+              onInspectFacility={(farmId, facilityId, controllerId) => {
                 selectFarm(farmId);
                 selectFacility(facilityId);
+                setExpandedCtrlOnEntry(controllerId ?? null);
                 navigateTo('controllers');
               }}
             />
@@ -460,27 +463,27 @@ export const AutogrowMobileApp: React.FC = () => {
               cropFilter={yieldCropFilter}
               timeframe={yieldTimeframe}
               batches={yieldBatches}
-              cropRecipes={cropRecipes}
               onOpenCropDetail={(cropName) => {
                 setActiveYieldCrop(cropName);
                 navigateTo('yield_crop');
               }}
-              onApplyRecipe={applyRecipeToFacility}
             />
           )}
 
-          {/* ================= CROP YIELD DETAIL & RECORD CREATION PAGE ================= */}
+          {/* ================= CROP YIELD DETAIL, AI RECIPES & RECORD CREATION PAGE ================= */}
           {activeScreen === 'yield_crop' && (
             <YieldCropDetailView
               farm={farms.find((f) => f.id === (yieldFarmId || farms[0]?.id)) || farms[0]}
               cropName={activeYieldCrop || farms[0]?.facilities[0]?.crop || 'Vine Tomatoes'}
               timeframe={yieldTimeframe}
               batches={yieldBatches}
+              cropRecipes={cropRecipes}
               showRecorder={showAddHarvestForm}
               onToggleRecorder={setShowAddHarvestForm}
               onAddBatch={addYieldBatch}
               onUpdateBatch={updateYieldBatch}
               onDeleteBatch={deleteYieldBatch}
+              onApplyRecipe={applyRecipeToFacility}
             />
           )}
 
@@ -521,11 +524,15 @@ export const AutogrowMobileApp: React.FC = () => {
               onCloseNewFacForm={() => setShowAddFacilityForm(false)}
               onOpenFacility={(facilityId) => {
                 selectFacility(facilityId);
+                setExpandedCtrlOnEntry(null);
                 navigateTo('controllers');
               }}
               onAddFacility={(farmId, input) => {
                 const res = addFacility(farmId, input);
-                if (res.ok) navigateTo('controllers');
+                if (res.ok) {
+                  setExpandedCtrlOnEntry(null);
+                  navigateTo('controllers');
+                }
                 return res;
               }}
               onRenameFacility={renameFacility}
@@ -538,7 +545,7 @@ export const AutogrowMobileApp: React.FC = () => {
             <ControllersListView
               farm={selectedFarm}
               facility={selectedFacility}
-              selectedControllerId={selectedController.id}
+              initialExpandedControllerId={expandedCtrlOnEntry}
               gateways={gateways}
               gatewayLogs={gatewayLogs}
               siteTasks={siteTasks}
@@ -1401,7 +1408,7 @@ export const AutogrowMobileApp: React.FC = () => {
                 activeOpacity={0.85}
                 style={styles.floatingBackPill}
               >
-                <ArrowLeft size={20} color="#34D399" />
+                <ArrowLeft size={27} color="#34D399" />
               </TouchableOpacity>
             )}
 
@@ -1416,7 +1423,7 @@ export const AutogrowMobileApp: React.FC = () => {
                   showFilterModal && styles.floatingFilterBtnActive,
                 ]}
               >
-                <SlidersHorizontal size={18} color="#FFFFFF" />
+                <SlidersHorizontal size={25} color="#FFFFFF" />
               </TouchableOpacity>
             )}
 
@@ -1432,11 +1439,11 @@ export const AutogrowMobileApp: React.FC = () => {
                 ]}
               >
                 {fabAddConfig.open ? (
-                  <X size={20} color="#FFFFFF" />
+                  <X size={27} color="#FFFFFF" />
                 ) : activeScreen === 'controllers' ? (
-                  <QrCode size={19} color="#FFFFFF" />
+                  <QrCode size={25} color="#FFFFFF" />
                 ) : (
-                  <Plus size={20} color="#FFFFFF" />
+                  <Plus size={28} color="#FFFFFF" />
                 )}
               </TouchableOpacity>
             )}
@@ -1488,24 +1495,23 @@ export const AutogrowMobileApp: React.FC = () => {
         </View>
       </View>
 
-      {/* Unified Filter Modal (Standard Farm + Product + Time Window across Trends / Yield / Alarms) */}
+      {/* Unified Filter Modal (Tap outside card to close · no Close button) */}
       <Modal
         transparent
         visible={showFilterModal && hasScreenFilter}
         animationType="none"
         onRequestClose={() => setShowFilterModal(false)}
       >
-        <View style={styles.modalBackdrop}>
-          <View style={[styles.modalBox, { gap: 12 }]}>
-            <View style={styles.rowBetweenCenter}>
-              <Text style={styles.modalTitle}>Filter {SCREEN_LABELS[activeScreen]}</Text>
-              <TouchableOpacity
-                onPress={() => setShowFilterModal(false)}
-                style={styles.crumbChip}
-              >
-                <Text style={styles.crumbChipText}>Close</Text>
-              </TouchableOpacity>
-            </View>
+        <Pressable
+          testID="filter-modal-backdrop"
+          style={styles.modalBackdrop}
+          onPress={() => setShowFilterModal(false)}
+        >
+          <Pressable
+            onPress={(e) => e.stopPropagation()}
+            style={[styles.modalBox, { gap: 12 }]}
+          >
+            <Text style={styles.modalTitle}>Filter {SCREEN_LABELS[activeScreen]}</Text>
 
             {/* Farm Selector */}
             <View style={{ gap: 6 }}>
@@ -1643,8 +1649,8 @@ export const AutogrowMobileApp: React.FC = () => {
             >
               <Text style={styles.primaryDarkBtnText}>Apply Filter</Text>
             </TouchableOpacity>
-          </View>
-        </View>
+          </Pressable>
+        </Pressable>
       </Modal>
 
       {/* Two-Step Hardware Safety Confirmation Modal */}
