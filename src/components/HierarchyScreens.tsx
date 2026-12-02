@@ -14,6 +14,7 @@ import {
   Trash2,
   Wifi,
 } from 'lucide-react-native';
+import { isGrowFacilityType } from '../types/telemetry';
 import type {
   ConnectionMode,
   ControllerModel,
@@ -661,7 +662,7 @@ interface ControllersListViewProps {
     farmId: string,
     facilityId: string,
     controllerId: string,
-    updates: { label: string }
+    updates: { label: string; crop?: string }
   ) => { ok: true } | { ok: false; error: string };
   onDeleteController: (
     farmId: string,
@@ -690,6 +691,7 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
   );
   const [editingCtrlId, setEditingCtrlId] = useState<string | null>(null);
   const [draftLabel, setDraftLabel] = useState('');
+  const [draftCrop, setDraftCrop] = useState('');
   const [ctrlErr, setCtrlErr] = useState<string | null>(null);
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [taskErr, setTaskErr] = useState<string | null>(null);
@@ -698,7 +700,7 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
     setExpandedCtrlId(initialExpandedControllerId ?? null);
   }, [facility.id, initialExpandedControllerId]);
 
-  const startEdit = (id: string, currentName: string) => {
+  const startEdit = (id: string, currentName: string, currentCrop?: string) => {
     setCtrlErr(null);
     if (editingCtrlId === id) {
       setEditingCtrlId(null);
@@ -706,10 +708,14 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
     }
     setEditingCtrlId(id);
     setDraftLabel(currentName);
+    setDraftCrop(currentCrop || '');
   };
 
   const saveEdit = (ctrlId: string) => {
-    const res = onRenameController(farm.id, facility.id, ctrlId, { label: draftLabel });
+    const res = onRenameController(farm.id, facility.id, ctrlId, {
+      label: draftLabel,
+      crop: isGrowFacilityType(facility.type) ? draftCrop : undefined,
+    });
     if (!res.ok) {
       setCtrlErr(res.error);
       return;
@@ -820,6 +826,11 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
               <Text style={styles.monoSmall}>
                 {ctrl.model} · {ctrl.serial} · {ctrl.intelliLinkId} ({ctrl.usbPort})
               </Text>
+              {isGrowFacilityType(facility.type) && (ctrl.crop || facility.crop) && (
+                <Text style={[styles.mutedSmall, { color: '#15803D', fontWeight: '700' }]}>
+                  Crop: {ctrl.crop || facility.crop} · EC {facility.metrics.ec.toFixed(2)} · pH {facility.metrics.ph.toFixed(2)}
+                </Text>
+              )}
               {isUnconfigured && (
                 <Text style={{ fontSize: 11, fontWeight: '700', color: '#B45309' }}>
                   Alarm not set · Open Controls to set alarm thresholds
@@ -829,7 +840,7 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
 
             <View style={styles.farmCardFooter}>
               <TouchableOpacity
-                onPress={() => startEdit(ctrl.id, displayName)}
+                onPress={() => startEdit(ctrl.id, displayName, ctrl.crop || facility.crop)}
                 style={styles.crumbChip}
               >
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
@@ -1032,6 +1043,17 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
                   placeholder="e.g. Bay 1 Main Doser"
                   style={styles.textInput}
                 />
+                {isGrowFacilityType(facility.type) && (
+                  <>
+                    <Text style={styles.inputLabel}>Assigned Crop (Feeds Yield Calculator)</Text>
+                    <TextInput
+                      value={draftCrop}
+                      onChangeText={setDraftCrop}
+                      placeholder="e.g. Sweet Basil (Genovese)"
+                      style={styles.textInput}
+                    />
+                  </>
+                )}
                 {ctrlErr && <Text style={styles.errorText}>{ctrlErr}</Text>}
                 <View style={[styles.actionPairRow, { marginTop: 4 }]}>
                   <TouchableOpacity
@@ -1199,6 +1221,7 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
   const [qrInput, setQrInput] = useState('');
   const [qrFeedback, setQrFeedback] = useState<string | null>(null);
   const [label, setLabel] = useState('');
+  const [crop, setCrop] = useState(isGrowFacilityType(facility.type) ? facility.crop : '');
   const [model, setModel] = useState<ControllerModel>('IntelliDose Controller');
   const [serial, setSerial] = useState('ID-7104-NZ');
   const [intelliLinkId, setIntelliLinkId] = useState(defaultGw.id);
@@ -1225,6 +1248,7 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
       farmId: farm.id,
       facilityId: facility.id,
       label: label.trim() || undefined,
+      crop: isGrowFacilityType(facility.type) ? crop.trim() || undefined : undefined,
       model,
       serial,
       intelliLinkId,
@@ -1364,6 +1388,37 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
           autoCorrect={false}
           style={styles.textInput}
         />
+
+        {isGrowFacilityType(facility.type) && (
+          <View style={{ marginTop: 10, gap: 6 }}>
+            <Text style={styles.inputLabel}>5. Assigned Crop (Auto-fills Yield Calculator)</Text>
+            {facility.crops && facility.crops.length > 0 && (
+              <View style={styles.presetRow}>
+                {facility.crops.map((cName) => {
+                  const active = cName === crop;
+                  return (
+                    <TouchableOpacity
+                      key={cName}
+                      style={[styles.presetBtn, active && styles.presetBtnActive]}
+                      onPress={() => setCrop(cName)}
+                    >
+                      <Text style={[styles.presetText, active && styles.presetTextActive]}>
+                        {cName.split('(')[0].trim()}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            )}
+            <TextInput
+              value={crop}
+              onChangeText={setCrop}
+              placeholder="e.g. Sweet Basil (Genovese)"
+              placeholderTextColor="#9CA3AF"
+              style={styles.textInput}
+            />
+          </View>
+        )}
 
         {errorMsg && <Text style={styles.errorText}>{errorMsg}</Text>}
 

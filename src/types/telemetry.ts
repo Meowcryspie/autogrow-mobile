@@ -32,6 +32,9 @@ export type FacilityType =
   | 'headhouse'
   | 'controller_station';
 
+export const isGrowFacilityType = (type: FacilityType): boolean =>
+  type === 'greenhouse' || type === 'polyhouse' || type === 'beds';
+
 export type ControllerModel =
   | 'IntelliDose Controller'
   | 'MultiGrow MGC-Pro 16-Ch'
@@ -75,6 +78,8 @@ export interface ControllerSettings {
 export interface AttachedController {
   id: string;
   label?: string;
+  crop?: string;
+  crops?: string[];
   model: ControllerModel;
   serial: string;
   intelliLinkId: string;
@@ -108,6 +113,7 @@ export interface YieldBatchRecord {
   batchCode: string;
   farmId: string;
   facilityName: string;
+  controllerSerial?: string;
   crop: string;
   harvestDate: string;
   totalKg: number;
@@ -116,6 +122,7 @@ export interface YieldBatchRecord {
   yieldDensity: number;
   gradeAPercent: number;
   avgBrix: number;
+  envSummary?: string;
   notes?: string;
 }
 
@@ -145,6 +152,7 @@ export interface FacilityNode {
   type: FacilityType;
   zone: string;
   crop: string;
+  crops?: string[];
   tileX?: number;
   tileY?: number;
   wTiles?: number;

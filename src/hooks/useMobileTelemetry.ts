@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { isGrowFacilityType } from '../types/telemetry';
 import type {
   ActuatorId,
   ActuatorState,
@@ -61,6 +62,7 @@ export interface LinkControllerInput {
   farmId: string;
   facilityId: string;
   label?: string;
+  crop?: string;
   model: ControllerModel;
   serial: string;
   intelliLinkId: string;
@@ -79,6 +81,7 @@ export interface RecordHarvestInput {
   batchCode?: string;
   farmId: string;
   facilityName: string;
+  controllerSerial?: string;
   crop: string;
   totalKg: number;
   areaSqM: number;
@@ -86,6 +89,7 @@ export interface RecordHarvestInput {
   gradeAKg?: number;
   gradeAPercent?: number;
   avgBrix?: number;
+  envSummary?: string;
   notes?: string;
 }
 
@@ -661,14 +665,30 @@ export function useMobileTelemetry() {
             ...farm,
             facilities: farm.facilities.map((fac) => {
               if (fac.id !== input.facilityId) return fac;
+              const assignedCrop = input.crop?.trim() || fac.crop;
+              const nextFacCrops =
+                isGrowFacilityType(fac.type) && assignedCrop
+                  ? Array.from(
+                      new Set([
+                        ...(fac.crops || (fac.crop ? [fac.crop] : [])),
+                        assignedCrop,
+                      ])
+                    )
+                  : fac.crops;
               if (existing) {
                 return {
                   ...fac,
+                  crops: nextFacCrops,
                   controllers: fac.controllers.map((c) =>
                     c.id === existing.id
                       ? {
                           ...c,
                           label: input.label?.trim() || c.label,
+                          crop: input.crop?.trim() || c.crop || fac.crop,
+                          crops:
+                            input.crop?.trim()
+                              ? Array.from(new Set([...(c.crops || []), input.crop.trim()]))
+                              : c.crops || fac.crops,
                           model: input.model,
                           intelliLinkId: input.intelliLinkId,
                           usbPort: input.usbPort,
@@ -681,6 +701,8 @@ export function useMobileTelemetry() {
               const newCtrl: AttachedController = {
                 id: newId,
                 label: input.label?.trim() || input.model,
+                crop: assignedCrop,
+                crops: assignedCrop ? [assignedCrop] : fac.crops,
                 model: input.model,
                 serial: cleanSerial,
                 intelliLinkId: input.intelliLinkId,
@@ -705,7 +727,11 @@ export function useMobileTelemetry() {
                   fac.metrics.waterTemp || 20.5
                 ),
               };
-              return { ...fac, controllers: [...fac.controllers, newCtrl] };
+              return {
+                ...fac,
+                crops: nextFacCrops,
+                controllers: [...fac.controllers, newCtrl],
+              };
             }),
           };
         })
@@ -724,12 +750,13 @@ export function useMobileTelemetry() {
       farmId: string,
       facilityId: string,
       controllerId: string,
-      updates: { label: string; usbPort?: string; intelliLinkId?: string }
+      updates: { label: string; crop?: string; usbPort?: string; intelliLinkId?: string }
     ): { ok: true } | { ok: false; error: string } => {
       const cleanLabel = updates.label.trim();
       if (cleanLabel.length < 2) {
         return { ok: false, error: 'Controller name must be at least 2 characters.' };
       }
+      const cleanCrop = updates.crop?.trim();
       setFarms((prev) =>
         prev.map((farm) =>
           farm.id !== farmId
@@ -741,12 +768,25 @@ export function useMobileTelemetry() {
                     ? fac
                     : {
                         ...fac,
+                        crops:
+                          isGrowFacilityType(fac.type) && cleanCrop
+                            ? Array.from(
+                                new Set([
+                                  ...(fac.crops || (fac.crop ? [fac.crop] : [])),
+                                  cleanCrop,
+                                ])
+                              )
+                            : fac.crops,
                         controllers: fac.controllers.map((c) =>
                           c.id !== controllerId
                             ? c
                             : {
                                 ...c,
                                 label: cleanLabel,
+                                crop: cleanCrop ?? c.crop,
+                                crops: cleanCrop
+                                  ? Array.from(new Set([...(c.crops || []), cleanCrop]))
+                                  : c.crops,
                                 usbPort: updates.usbPort || c.usbPort,
                                 intelliLinkId: updates.intelliLinkId || c.intelliLinkId,
                               }
@@ -926,6 +966,7 @@ export function useMobileTelemetry() {
           `2026-B${yieldBatches.length + 1}-${input.crop.trim().slice(0, 3).toUpperCase()}`,
         farmId: input.farmId,
         facilityName: input.facilityName.trim(),
+        controllerSerial: input.controllerSerial?.trim() || undefined,
         crop: input.crop.trim(),
         harvestDate: new Date().toISOString().split('T')[0],
         totalKg: calc.totalKg,
@@ -934,6 +975,7 @@ export function useMobileTelemetry() {
         yieldDensity: calc.yieldDensity,
         gradeAPercent: calc.gradeAPercent,
         avgBrix: Number((input.avgBrix || 7.5).toFixed(1)),
+        envSummary: input.envSummary?.trim() || undefined,
         notes: input.notes?.trim() || 'Recorded via Autogrow Mobile Yield Calculator.',
       };
       setYieldBatches((prev) => [record, ...prev]);

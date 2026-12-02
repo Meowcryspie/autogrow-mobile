@@ -46,6 +46,7 @@ import {
   YieldTabView,
 } from '../components/TabScreens';
 import { TIME_FILTER_OPTIONS } from '../data/farmsSeed';
+import { isGrowFacilityType } from '../types/telemetry';
 import type {
   ActuatorId,
   AttachedSensor,
@@ -356,8 +357,8 @@ export const AutogrowMobileApp: React.FC = () => {
         dragStartDockRef.current = dockPosRef.current;
       },
       onPanResponderMove: (_, g) => {
-        const maxRight = Math.max(12, containerWidthRef.current - 76);
-        const maxBottom = Math.max(72, containerHeightRef.current - 172);
+        const maxRight = Math.max(12, containerWidthRef.current - 64);
+        const maxBottom = Math.max(72, containerHeightRef.current - 150);
         const nextRight = Math.max(10, Math.min(maxRight, dragStartDockRef.current.right - g.dx));
         const nextBottom = Math.max(68, Math.min(maxBottom, dragStartDockRef.current.bottom - g.dy));
         setDockPos({ right: nextRight, bottom: nextBottom });
@@ -1408,7 +1409,7 @@ export const AutogrowMobileApp: React.FC = () => {
                 activeOpacity={0.85}
                 style={styles.floatingBackPill}
               >
-                <ArrowLeft size={27} color="#34D399" />
+                <ArrowLeft size={22} color="#34D399" />
               </TouchableOpacity>
             )}
 
@@ -1423,7 +1424,7 @@ export const AutogrowMobileApp: React.FC = () => {
                   showFilterModal && styles.floatingFilterBtnActive,
                 ]}
               >
-                <SlidersHorizontal size={25} color="#FFFFFF" />
+                <SlidersHorizontal size={21} color="#FFFFFF" />
               </TouchableOpacity>
             )}
 
@@ -1439,11 +1440,11 @@ export const AutogrowMobileApp: React.FC = () => {
                 ]}
               >
                 {fabAddConfig.open ? (
-                  <X size={27} color="#FFFFFF" />
+                  <X size={22} color="#FFFFFF" />
                 ) : activeScreen === 'controllers' ? (
-                  <QrCode size={25} color="#FFFFFF" />
+                  <QrCode size={21} color="#FFFFFF" />
                 ) : (
-                  <Plus size={28} color="#FFFFFF" />
+                  <Plus size={23} color="#FFFFFF" />
                 )}
               </TouchableOpacity>
             )}
@@ -1567,9 +1568,13 @@ export const AutogrowMobileApp: React.FC = () => {
               const cropOpts = Array.from(
                 new Set([
                   ...targetFarm.facilities
-                    .filter((fac) => fac.metrics.ec > 0)
-                    .map((fac) => fac.crop)
-                    .filter(Boolean),
+                    .filter((fac) => isGrowFacilityType(fac.type))
+                    .flatMap((fac) => [
+                      fac.crop,
+                      ...(fac.crops || []),
+                      ...fac.controllers.flatMap((c) => [c.crop, ...(c.crops || [])]),
+                    ])
+                    .filter((c): c is string => Boolean(c && c.trim())),
                   ...yieldBatches.filter((b) => b.farmId === targetFarm.id).map((b) => b.crop),
                 ])
               );

@@ -17,8 +17,10 @@ import {
   Wifi,
 } from 'lucide-react-native';
 import * as Updates from 'expo-updates';
+import { isGrowFacilityType } from '../types/telemetry';
 import type {
   AlarmEvent,
+  AttachedController,
   ConnectionMode,
   CropRecipe,
   FacilityNode,
@@ -328,14 +330,16 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
 
   const farmBatchesAll = batches.filter((b) => b.farmId === selectedFarm.id);
   const periodBatches = farmBatchesAll.filter((b) => isWithinPeriod(b.harvestDate));
+  const growFacilities = selectedFarm.facilities.filter((fac) => isGrowFacilityType(fac.type));
   const farmCropOptions = Array.from(
     new Set([
-      ...selectedFarm.facilities
-        .filter((fac) => fac.metrics.ec > 0)
-        .map((fac) => fac.crop)
-        .filter(Boolean),
+      ...growFacilities.flatMap((fac) => [
+        fac.crop,
+        ...(fac.crops || []),
+        ...fac.controllers.flatMap((c) => [c.crop, ...(c.crops || [])]),
+      ]),
       ...farmBatchesAll.map((b) => b.crop),
-    ])
+    ].filter((c): c is string => Boolean(c && c.trim())))
   );
 
   const effectiveCrops =
@@ -401,6 +405,20 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
 
         const targetLow = Number((meanCropDensity * 0.88).toFixed(1));
         const targetHigh = Number((meanCropDensity * 1.08).toFixed(1));
+        const linkedGrowRooms = growFacilities.filter((fac) => {
+          const allFacCrops = [
+            fac.crop,
+            ...(fac.crops || []),
+            ...fac.controllers.flatMap((c) => [c.crop, ...(c.crops || [])]),
+          ]
+            .filter(Boolean)
+            .map((x) => String(x).toLowerCase());
+          const token = cropName.toLowerCase().split(' ')[0];
+          return allFacCrops.some(
+            (c) => c === cropName.toLowerCase() || (token.length >= 3 && c.includes(token))
+          );
+        });
+        const linkedCtrls = linkedGrowRooms.flatMap((fac) => fac.controllers);
 
         return (
           <View
@@ -424,6 +442,9 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
                     <Text style={styles.mutedSmall}>
                       {cropBatchesPeriod.length}{' '}
                       {cropBatchesPeriod.length === 1 ? 'record' : 'records'}
+                      {linkedCtrls.length > 0
+                        ? ` · ${linkedCtrls.map((c) => c.serial).join(', ')} · EC ${linkedGrowRooms[0].metrics.ec.toFixed(2)}`
+                        : ''}
                     </Text>
                   </View>
                 </View>
@@ -522,16 +543,56 @@ export const YieldCropDetailView: React.FC<YieldCropDetailViewProps> = ({
   onApplyRecipe,
 }) => {
   const maxDays = getTimeFilterMaxDays(timeframe);
-  const matchingFac =
-    farm.facilities.find((f) =>
-      f.crop.toLowerCase().includes(cropName.toLowerCase().split(' ')[0])
-    ) || farm.facilities[0];
+  const growFacilities = farm.facilities.filter((f) => isGrowFacilityType(f.type));
+  const facilityPool = growFacilities.length > 0 ? growFacilities : farm.facilities;
+  const controllerChoices = facilityPool.flatMap<{
+    key: string;
+    fac: FacilityNode;
+    ctrl?: AttachedController;
+  }>((fac) => {
+    if (fac.controllers.length === 0) {
+      return [{ key: `${fac.id}::none`, fac, ctrl: undefined }];
+    }
+    return fac.controllers.map((ctrl) => ({
+      key: `${fac.id}::${ctrl.id}`,
+      fac,
+      ctrl,
+    }));
+  });
+  const cropFirstToken = cropName.toLowerCase().split(' ')[0];
+  const defaultChoice =
+    controllerChoices.find(({ fac, ctrl }) => {
+      const crops = [
+        ctrl?.crop,
+        ...(ctrl?.crops || []),
+        fac.crop,
+        ...(fac.crops || []),
+      ]
+        .filter(Boolean)
+        .map((x) => String(x).toLowerCase());
+      return crops.some(
+        (c) =>
+          c === cropName.toLowerCase() ||
+          (cropFirstToken.length >= 3 && c.includes(cropFirstToken))
+      );
+    }) || controllerChoices[0];
 
   const [showAiRecipes, setShowAiRecipes] = useState(false);
-  const [recipeTargetFacId, setRecipeTargetFacId] = useState(matchingFac?.id || '');
+  const [recipeTargetFacId, setRecipeTargetFacId] = useState(defaultChoice?.fac.id || '');
   const [appliedRecipeMsg, setAppliedRecipeMsg] = useState<string | null>(null);
 
-  const [facilityName, setFacilityName] = useState(matchingFac?.name || 'Venlo Bay 01');
+  const [selectedSourceKey, setSelectedSourceKey] = useState(defaultChoice?.key || '');
+  const activeChoice =
+    controllerChoices.find((c) => c.key === selectedSourceKey) || defaultChoice;
+  const selectedFac = activeChoice?.fac || facilityPool[0];
+  const selectedCtrl = activeChoice?.ctrl;
+  const envSnapshot = selectedFac
+    ? `EC ${selectedFac.metrics.ec.toFixed(2)} · pH ${selectedFac.metrics.ph.toFixed(2)} · VPD ${selectedFac.metrics.vpd.toFixed(2)} · VWC ${selectedFac.metrics.vwc.toFixed(0)}%`
+    : undefined;
+
+  const [facilityName, setFacilityName] = useState(
+    selectedFac?.name || 'Venlo Bay 01'
+  );
   const [cropInput, setCropInput] = useState(cropName);
   const [batchCode, setBatchCode] = useState('');
   const [totalKgInput, setTotalKgInput] = useState('1200');
@@ -590,13 +651,15 @@ export const YieldCropDetailView: React.FC<YieldCropDetailViewProps> = ({
     const res = onAddBatch({
       batchCode,
       farmId: farm.id,
-      facilityName,
+      facilityName: selectedFac?.name || facilityName,
+      controllerSerial: selectedCtrl?.serial,
       crop: cropInput.trim() || cropName,
       totalKg: parseFloat(totalKgInput) || 0,
       areaSqM: parseFloat(areaInput) || 0,
       cycleDays: parseFloat(cycleInput) || 30,
       gradeAKg: parseFloat(gradeAKgInput) || 0,
       avgBrix: parseFloat(brixInput) || 7.5,
+      envSummary: envSnapshot,
     });
     if (!res.ok) {
       setErrMsg(res.error);
@@ -642,8 +705,8 @@ export const YieldCropDetailView: React.FC<YieldCropDetailViewProps> = ({
             </Text>
           </View>
           <View style={styles.presetRow}>
-            {farm.facilities.slice(0, 4).map((fac) => {
-              const active = fac.id === (recipeTargetFacId || farm.facilities[0]?.id);
+            {facilityPool.slice(0, 4).map((fac) => {
+              const active = fac.id === (recipeTargetFacId || facilityPool[0]?.id);
               return (
                 <TouchableOpacity
                   key={fac.id}
@@ -726,27 +789,85 @@ export const YieldCropDetailView: React.FC<YieldCropDetailViewProps> = ({
           <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#111827', marginBottom: 8 }}>
             Create Yield Record ({cropName})
           </Text>
-          <Text style={styles.inputLabel}>Facility Room</Text>
+          <Text style={styles.inputLabel}>Linked Controller & Grow Room (Auto-Fills Environment)</Text>
           <View style={[styles.presetRow, { marginBottom: 8 }]}>
-            {farm.facilities.slice(0, 4).map((fac) => (
-              <TouchableOpacity
-                key={fac.id}
-                style={[styles.presetBtn, facilityName === fac.name && styles.presetBtnActive]}
-                onPress={() => setFacilityName(fac.name)}
-              >
-                <Text
-                  style={[
-                    styles.presetText,
-                    facilityName === fac.name && styles.presetTextActive,
-                  ]}
+            {controllerChoices.slice(0, 6).map(({ key, fac, ctrl }) => {
+              const active = activeChoice?.key === key;
+              return (
+                <TouchableOpacity
+                  key={key}
+                  style={[styles.presetBtn, active && styles.presetBtnActive]}
+                  onPress={() => {
+                    setSelectedSourceKey(key);
+                    setFacilityName(fac.name);
+                    const facCrops = Array.from(
+                      new Set([
+                        ctrl?.crop,
+                        ...(ctrl?.crops || []),
+                        ...(fac.crops || []),
+                        fac.crop,
+                      ].filter((x): x is string => Boolean(x)))
+                    );
+                    const matching = facCrops.find(
+                      (c) =>
+                        c.toLowerCase() === cropName.toLowerCase() ||
+                        (cropFirstToken.length >= 3 && c.toLowerCase().includes(cropFirstToken))
+                    );
+                    setCropInput(matching || ctrl?.crop || fac.crop || cropName);
+                  }}
                 >
-                  {fac.name.split('·')[0].trim()}
-                </Text>
-              </TouchableOpacity>
-            ))}
+                  <Text
+                    style={[
+                      styles.presetText,
+                      active && styles.presetTextActive,
+                    ]}
+                  >
+                    {fac.name.split('·')[0].trim()}
+                    {ctrl ? ` · ${ctrl.serial}` : ''}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
           </View>
 
+          {selectedFac && (
+            <View
+              style={{
+                marginBottom: 8,
+                padding: 9,
+                borderRadius: 10,
+                backgroundColor: '#F8FAFC',
+                borderWidth: 1,
+                borderColor: '#E2E8F0',
+                gap: 3,
+              }}
+            >
+              <Text style={{ fontSize: 11, fontWeight: '800', color: '#15803D' }}>
+                Auto-Filled Environment {selectedCtrl ? `· ${selectedCtrl.label || selectedCtrl.model} (${selectedCtrl.serial})` : ''}
+              </Text>
+              <Text style={styles.monoSmall}>{envSnapshot}</Text>
+            </View>
+          )}
+
           <Text style={styles.inputLabel}>Crop Name *</Text>
+          {selectedFac && selectedFac.crops && selectedFac.crops.length > 1 && (
+            <View style={[styles.presetRow, { marginBottom: 6 }]}>
+              {selectedFac.crops.map((cOpt: string) => {
+                const active = cropInput.toLowerCase() === cOpt.toLowerCase();
+                return (
+                  <TouchableOpacity
+                    key={cOpt}
+                    style={[styles.presetBtn, active && styles.presetBtnActive]}
+                    onPress={() => setCropInput(cOpt)}
+                  >
+                    <Text style={[styles.presetText, active && styles.presetTextActive]}>
+                      {cOpt.split('(')[0].trim()}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          )}
           <TextInput
             value={cropInput}
             onChangeText={setCropInput}
@@ -877,6 +998,12 @@ export const YieldCropDetailView: React.FC<YieldCropDetailViewProps> = ({
                       <Text style={styles.pinBadgeText}>{b.batchCode}</Text>
                     </View>
                   </View>
+                  {(b.controllerSerial || b.envSummary) && (
+                    <Text style={[styles.monoSmall, { color: '#15803D' }]}>
+                      {b.controllerSerial ? `${b.controllerSerial} · ` : ''}
+                      {b.envSummary || ''}
+                    </Text>
+                  )}
                   <View style={styles.farmCardFooter}>
                     <Text style={styles.farmMeta}>
                       <Text style={{ fontWeight: '800', color: '#111827' }}>
