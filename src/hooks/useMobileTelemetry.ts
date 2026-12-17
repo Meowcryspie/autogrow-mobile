@@ -13,6 +13,8 @@ import type {
   FacilityType,
   FarmEstate,
   GatewayLogEntry,
+  GatewayRouteMode,
+  GatewayRuntimeStatus,
   HistoricalAlarmRecord,
   IntelliLinkGateway,
   OperatorProfile,
@@ -180,8 +182,12 @@ export function useMobileTelemetry() {
   const [actuators, setActuators] = useState<Record<string, ActuatorState>>({});
   const [activeAlarms, setActiveAlarms] = useState<AlarmEvent[]>([]);
   const [connectionMode, setConnectionMode] = useState<ConnectionMode>('DEMO_SAFE');
+  const [routeMode, setRouteMode] = useState<GatewayRouteMode>('DEMO_SAFE');
   const [endpointUrl, setEndpointUrl] = useState<string>('');
+  const [cloudEndpointUrl, setCloudEndpointUrl] = useState<string>('');
   const [hasToken, setHasToken] = useState<boolean>(false);
+  const [gatewayRuntime, setGatewayRuntime] = useState<GatewayRuntimeStatus | null>(null);
+  const [linkNotice, setLinkNotice] = useState<string | null>(null);
 
   const baseControllerMetrics = useMemo(
     () => deriveControllerMetrics(selectedFacility, selectedController),
@@ -286,10 +292,16 @@ export function useMobileTelemetry() {
   );
 
   const wsRef = useRef<WebSocket | null>(null);
+  const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const connectGenRef = useRef<number>(0);
   const bearerRef = useRef<string>('');
   const validatedHttpRef = useRef<string>('');
 
   const stopWs = () => {
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
     if (wsRef.current) {
       try {
         wsRef.current.close();
@@ -1061,84 +1073,189 @@ export function useMobileTelemetry() {
     []
   );
 
-  const connectWithConfig = useCallback((rawEndpoint: string, token: string) => {
-    stopWs();
-    bearerRef.current = token;
-    setHasToken(Boolean(token));
-
-    if (!rawEndpoint.trim()) {
-      validatedHttpRef.current = '';
-      setEndpointUrl('');
-      setConnectionMode('DEMO_SAFE');
-      return { ok: true as const };
-    }
-
-    const check = validateEdgeEndpoint(rawEndpoint);
-    if (!check.valid || !check.httpBaseUrl || !check.wsUrl) {
-      setConnectionMode('OFFLINE');
-      return { ok: false as const, error: check.error || 'Invalid endpoint' };
-    }
-
-    validatedHttpRef.current = check.httpBaseUrl;
-    setEndpointUrl(check.httpBaseUrl);
-    setConnectionMode('CONNECTING');
-
+  const probeStatusEndpoint = async (httpBase: string, token: string, timeoutMs: number): Promise<boolean> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const ws = new WebSocket(check.wsUrl);
-      wsRef.current = ws;
-
-      ws.onopen = () => setConnectionMode('CONNECTED');
-      ws.onmessage = (event) => {
-        try {
-          const data = JSON.parse(String(event.data));
-          if (data && data.type === 'TELEMETRY_TICK' && data.metrics) {
-            setMetricsOverride((prev) => {
-              const base = prev || {
-                ec: 1.85,
-                ph: 5.85,
-                vpd: 1.15,
-                temp_air: 22.4,
-                temp_water: 21.4,
-                co2: 780,
-                vwc: 64.5,
-                rootzone_pore_ec: 2.1,
-              };
-              return {
-                ec: typeof data.metrics.ec === 'number' ? data.metrics.ec : base.ec,
-                ph: typeof data.metrics.ph === 'number' ? data.metrics.ph : base.ph,
-                vpd: typeof data.metrics.vpd === 'number' ? data.metrics.vpd : base.vpd,
-                temp_air:
-                  typeof data.metrics.temp_air === 'number'
-                    ? data.metrics.temp_air
-                    : base.temp_air,
-                temp_water:
-                  typeof data.metrics.temp_water === 'number'
-                    ? data.metrics.temp_water
-                    : base.temp_water,
-                co2: typeof data.metrics.co2 === 'number' ? data.metrics.co2 : base.co2,
-                vwc: typeof data.metrics.vwc === 'number' ? data.metrics.vwc : base.vwc,
-                rootzone_pore_ec:
-                  typeof data.metrics.rootzone_pore_ec === 'number'
-                    ? data.metrics.rootzone_pore_ec
-                    : base.rootzone_pore_ec,
-              };
-            });
-            if (data.actuators) setActuators(data.actuators);
-            if (Array.isArray(data.active_alarms)) setActiveAlarms(data.active_alarms);
-          }
-        } catch {
-          // ignore malformed frames
-        }
-      };
-      ws.onerror = () => setConnectionMode('OFFLINE');
-      ws.onclose = () =>
-        setConnectionMode((curr) => (curr === 'DEMO_SAFE' ? 'DEMO_SAFE' : 'OFFLINE'));
-      return { ok: true as const };
+      const headers: Record<string, string> = {};
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const res = await fetch(`${httpBase}/api/status`, { headers, signal: controller.signal });
+      return res.ok;
     } catch {
-      setConnectionMode('OFFLINE');
-      return { ok: false as const, error: 'Unable to open WebSocket connection.' };
+      return false;
+    } finally {
+      clearTimeout(timer);
     }
-  }, []);
+  };
+
+  const connectWithConfig = useCallback(
+    async (
+      rawEndpoint: string,
+      token: string,
+      rawCloudEndpoint = ''
+    ): Promise<{ ok: true } | { ok: false; error: string }> => {
+      stopWs();
+      const myGen = ++connectGenRef.current;
+      bearerRef.current = token;
+      setHasToken(Boolean(token));
+
+      const cleanLan = rawEndpoint.trim();
+      const cleanCloud = rawCloudEndpoint.trim();
+
+      if (!cleanLan && !cleanCloud) {
+        validatedHttpRef.current = '';
+        setEndpointUrl('');
+        setCloudEndpointUrl('');
+        setGatewayRuntime(null);
+        setLinkNotice(null);
+        setRouteMode('DEMO_SAFE');
+        setConnectionMode('DEMO_SAFE');
+        return { ok: true };
+      }
+
+      const lanCheck = cleanLan ? validateEdgeEndpoint(cleanLan) : null;
+      if (cleanLan && (!lanCheck?.valid || !lanCheck.httpBaseUrl || !lanCheck.wsUrl)) {
+        setConnectionMode('OFFLINE');
+        return { ok: false, error: lanCheck?.error || 'Invalid Direct LAN URL' };
+      }
+
+      const cloudCheck = cleanCloud ? validateEdgeEndpoint(cleanCloud) : null;
+      if (cleanCloud && (!cloudCheck?.valid || !cloudCheck.httpBaseUrl || !cloudCheck.wsUrl)) {
+        setConnectionMode('OFFLINE');
+        return { ok: false, error: cloudCheck?.error || 'Invalid Cloud Server URL' };
+      }
+
+      setEndpointUrl(lanCheck?.httpBaseUrl || '');
+      setCloudEndpointUrl(cloudCheck?.httpBaseUrl || '');
+      setConnectionMode('CONNECTING');
+
+      let activeCheck = lanCheck;
+      let chosenRoute: GatewayRouteMode = 'DIRECT_LAN';
+      let notice: string | null = null;
+
+      if (lanCheck?.httpBaseUrl) {
+        const lanAlive = await probeStatusEndpoint(lanCheck.httpBaseUrl, token, 950);
+        if (connectGenRef.current !== myGen) return { ok: true };
+        if (!lanAlive && cloudCheck?.httpBaseUrl) {
+          const cloudAlive = await probeStatusEndpoint(cloudCheck.httpBaseUrl, token, 1500);
+          if (connectGenRef.current !== myGen) return { ok: true };
+          if (cloudAlive) {
+            activeCheck = cloudCheck;
+            chosenRoute = 'CLOUD_RELAY';
+            notice = 'On-Site Pi LAN unreachable — switched to Cloud Server Relay.';
+          } else {
+            notice = 'Neither On-Site Pi nor Cloud Relay responded — retrying...';
+          }
+        } else if (!lanAlive) {
+          notice = `Pi unreachable at ${lanCheck.httpBaseUrl} — retrying...`;
+        }
+      } else if (cloudCheck?.httpBaseUrl) {
+        activeCheck = cloudCheck;
+        chosenRoute = 'CLOUD_RELAY';
+      }
+
+      if (!activeCheck?.httpBaseUrl || !activeCheck?.wsUrl) {
+        setConnectionMode('OFFLINE');
+        setLinkNotice(notice || 'No reachable gateway endpoint.');
+        return { ok: false, error: notice || 'No reachable gateway endpoint.' };
+      }
+
+      validatedHttpRef.current = activeCheck.httpBaseUrl;
+      setRouteMode(chosenRoute);
+      setLinkNotice(notice);
+
+      try {
+        const ws = new WebSocket(`${activeCheck.wsUrl}?client=mobile`);
+        wsRef.current = ws;
+
+        ws.onopen = () => {
+          if (connectGenRef.current !== myGen) return;
+          setLinkNotice(notice);
+          setConnectionMode('CONNECTED');
+        };
+        ws.onmessage = (event) => {
+          if (connectGenRef.current !== myGen) return;
+          try {
+            const data = JSON.parse(String(event.data));
+            if (data && data.type === 'TELEMETRY_TICK') {
+              if (data.metrics && Object.keys(data.metrics).length > 0) {
+                setMetricsOverride((prev) => {
+                  const base = prev || {
+                    ec: 1.85,
+                    ph: 5.85,
+                    vpd: 1.15,
+                    temp_air: 22.4,
+                    temp_water: 21.4,
+                    co2: 780,
+                    vwc: 64.5,
+                    rootzone_pore_ec: 2.1,
+                  };
+                  return {
+                    ec: typeof data.metrics.ec === 'number' ? data.metrics.ec : base.ec,
+                    ph: typeof data.metrics.ph === 'number' ? data.metrics.ph : base.ph,
+                    vpd: typeof data.metrics.vpd === 'number' ? data.metrics.vpd : base.vpd,
+                    temp_air:
+                      typeof data.metrics.temp_air === 'number'
+                        ? data.metrics.temp_air
+                        : base.temp_air,
+                    temp_water:
+                      typeof data.metrics.temp_water === 'number'
+                        ? data.metrics.temp_water
+                        : typeof data.metrics.water_temp === 'number'
+                          ? data.metrics.water_temp
+                          : base.temp_water,
+                    co2: typeof data.metrics.co2 === 'number' ? data.metrics.co2 : base.co2,
+                    vwc: typeof data.metrics.vwc === 'number' ? data.metrics.vwc : base.vwc,
+                    rootzone_pore_ec:
+                      typeof data.metrics.rootzone_pore_ec === 'number'
+                        ? data.metrics.rootzone_pore_ec
+                        : base.rootzone_pore_ec,
+                  };
+                });
+              }
+              setGatewayRuntime({
+                gatewayId: String(data.gateway_id || 'intellilink-pi'),
+                hardwareUid: String(data.hardware_uid || ''),
+                cpuTempC: typeof data.cpu_temp_c === 'number' ? data.cpu_temp_c : null,
+                memFreeMb: typeof data.mem_free_mb === 'number' ? data.mem_free_mb : null,
+                uptimeSeconds: typeof data.uptime_seconds === 'number' ? data.uptime_seconds : 0,
+                osUptimeSeconds: typeof data.os_uptime_seconds === 'number' ? data.os_uptime_seconds : null,
+                controllerAttached: Boolean(data.hardware_attached),
+                usbDevices: Array.isArray(data.usb_devices) ? data.usb_devices : [],
+                lastUsbScanAt: data.last_usb_scan_at,
+                connectedWsClients: typeof data.connected_ws_clients === 'number' ? data.connected_ws_clients : 0,
+                scadaClients: typeof data.scada_clients === 'number' ? data.scada_clients : 0,
+                mobileClients: typeof data.mobile_clients === 'number' ? data.mobile_clients : 0,
+                lastPing: data.last_ping || null,
+                lastCommand: data.last_command || null,
+                relayMode: Boolean(data.relay_mode),
+              });
+              if (data.actuators) setActuators(data.actuators);
+              if (Array.isArray(data.active_alarms)) setActiveAlarms(data.active_alarms);
+            }
+          } catch {
+            // ignore malformed frames
+          }
+        };
+        ws.onerror = () => {
+          if (connectGenRef.current !== myGen) return;
+          setConnectionMode('OFFLINE');
+        };
+        ws.onclose = () => {
+          if (connectGenRef.current !== myGen) return;
+          setConnectionMode((curr) => (curr === 'DEMO_SAFE' ? 'DEMO_SAFE' : 'OFFLINE'));
+          retryTimerRef.current = setTimeout(() => {
+            connectWithConfig(cleanLan, token, cleanCloud);
+          }, 3000);
+        };
+        return { ok: true };
+      } catch {
+        setConnectionMode('OFFLINE');
+        return { ok: false, error: 'Unable to open WebSocket connection.' };
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     let mounted = true;
@@ -1146,13 +1263,16 @@ export function useMobileTelemetry() {
       try {
         const saved = await loadSecureConfig();
         if (!mounted) return;
-        if (saved.endpoint) connectWithConfig(saved.endpoint, saved.token);
+        if (saved.endpoint || saved.cloudEndpoint) {
+          connectWithConfig(saved.endpoint, saved.token, saved.cloudEndpoint);
+        }
       } catch {
         // stay safely in DEMO_SAFE mode
       }
     })();
     return () => {
       mounted = false;
+      connectGenRef.current += 1;
       stopWs();
     };
   }, [connectWithConfig]);
@@ -1205,15 +1325,15 @@ export function useMobileTelemetry() {
     return () => clearInterval(timer);
   }, []);
 
-  const configureConnection = async (rawEndpoint: string, token: string) => {
-    const res = connectWithConfig(rawEndpoint, token);
-    if (res.ok) await saveSecureConfig(rawEndpoint.trim(), token.trim());
+  const configureConnection = async (rawEndpoint: string, token: string, rawCloudEndpoint = '') => {
+    const res = await connectWithConfig(rawEndpoint, token, rawCloudEndpoint);
+    if (res.ok) await saveSecureConfig(rawEndpoint.trim(), token.trim(), rawCloudEndpoint.trim());
     return res;
   };
 
   const resetToDemoMode = async () => {
     await clearSecureConfig();
-    connectWithConfig('', '');
+    await connectWithConfig('', '', '');
   };
 
   const triggerActuatorPulse = async (
@@ -1353,20 +1473,70 @@ export function useMobileTelemetry() {
     []
   );
 
-  const rescanGateway = useCallback((intelliLinkId: string) => {
-    const now = new Date();
-    const ts = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
-    setGatewayLogs((prev) => [
-      {
-        id: `log-${Date.now()}`,
-        intelliLinkId,
-        timestamp: ts,
-        level: 'OK',
-        message: `Manual USB/Modbus bus re-scan completed on ${intelliLinkId} · all linked probes responsive`,
-      },
-      ...prev,
-    ]);
-  }, []);
+  const rescanGateway = useCallback(
+    async (intelliLinkId: string): Promise<{ ok: boolean; message: string }> => {
+      const now = new Date();
+      const ts = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+
+      if (connectionMode !== 'DEMO_SAFE' && validatedHttpRef.current) {
+        try {
+          const headers: Record<string, string> = {};
+          if (bearerRef.current) headers.Authorization = `Bearer ${bearerRef.current}`;
+          const res = await fetch(`${validatedHttpRef.current}/api/gateway/scan`, {
+            method: 'POST',
+            headers,
+          });
+          if (res.ok) {
+            const data = await res.json();
+            const count = Array.isArray(data.devices) ? data.devices.length : 0;
+            const msg =
+              count > 0
+                ? `USB Scan on ${data.gateway_id || intelliLinkId}: ${count} controller(s) detected`
+                : `USB Scan on ${data.gateway_id || intelliLinkId}: 0 physical controllers attached`;
+            setGatewayLogs((prev) => [
+              { id: `log-${Date.now()}`, intelliLinkId, timestamp: ts, level: 'OK', message: msg },
+              ...prev,
+            ]);
+            return { ok: true, message: msg };
+          }
+        } catch {
+          const errMsg = `Scan failed: Gateway unreachable at ${validatedHttpRef.current}`;
+          setGatewayLogs((prev) => [
+            { id: `log-${Date.now()}`, intelliLinkId, timestamp: ts, level: 'WARN', message: errMsg },
+            ...prev,
+          ]);
+          return { ok: false, message: errMsg };
+        }
+      }
+
+      const demoMsg = `Demo USB re-scan on ${intelliLinkId} (Safe Demo Mode)`;
+      setGatewayLogs((prev) => [
+        { id: `log-${Date.now()}`, intelliLinkId, timestamp: ts, level: 'OK', message: demoMsg },
+        ...prev,
+      ]);
+      return { ok: true, message: demoMsg };
+    },
+    [connectionMode]
+  );
+
+  const sendGatewayPing = useCallback(async (message = 'Ping from Expo Mobile App'): Promise<boolean> => {
+    if (connectionMode === 'DEMO_SAFE' || !validatedHttpRef.current) return false;
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (bearerRef.current) headers.Authorization = `Bearer ${bearerRef.current}`;
+      const res = await fetch(`${validatedHttpRef.current}/api/proto/ping`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          source: operatorProfile.email || 'mobile-app',
+          message,
+        }),
+      });
+      return res.ok;
+    } catch {
+      return false;
+    }
+  }, [connectionMode, operatorProfile.email]);
 
   const applyRecipeToFacility = useCallback(
     (farmId: string, facilityId: string, recipe: CropRecipe) => {
@@ -1439,10 +1609,15 @@ export function useMobileTelemetry() {
     activeAlarms,
     setpoint,
     connectionMode,
+    routeMode,
     endpointUrl,
+    cloudEndpointUrl,
+    gatewayRuntime,
+    linkNotice,
     hasToken,
     configureConnection,
     resetToDemoMode,
+    sendGatewayPing,
     triggerActuatorPulse,
     acknowledgeAlarm,
   };

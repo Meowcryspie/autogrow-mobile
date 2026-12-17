@@ -22,6 +22,8 @@ import type {
   FacilityType,
   FarmEstate,
   GatewayLogEntry,
+  GatewayRouteMode,
+  GatewayRuntimeStatus,
   IntelliLinkGateway,
   SiteTask,
 } from '../types/telemetry';
@@ -42,9 +44,13 @@ interface FarmsHomeViewProps {
   farms: FarmEstate[];
   attentionCount: number;
   connectionMode: ConnectionMode;
+  routeMode: GatewayRouteMode;
+  gatewayRuntime: GatewayRuntimeStatus | null;
   statusBadgeText: string;
   statusBadgeColor: string;
   statusBadgeBg: string;
+  onScanGateway: () => Promise<{ ok: boolean; message: string }>;
+  onSendPing: (msg?: string) => Promise<boolean>;
   onOpenFarm: (farmId: string) => void;
   onRenameFarm: (
     farmId: string,
@@ -57,14 +63,19 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
   farms,
   attentionCount,
   connectionMode,
+  routeMode,
+  gatewayRuntime,
   statusBadgeText,
   statusBadgeColor,
   statusBadgeBg,
+  onScanGateway,
+  onSendPing,
   onOpenFarm,
   onRenameFarm,
   onDeleteFarm,
 }) => {
   const [showSiteGuide, setShowSiteGuide] = useState(false);
+  const [gatewayFeedback, setGatewayFeedback] = useState<string | null>(null);
   const [editingFarmId, setEditingFarmId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState('');
   const [draftLocation, setDraftLocation] = useState('');
@@ -186,6 +197,70 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
           </Text>
         </View>
       </View>
+
+      {connectionMode !== 'DEMO_SAFE' && (
+        <View style={{ backgroundColor: '#0F172A', borderRadius: 12, padding: 12, borderWidth: 1, borderColor: '#334155', gap: 6 }}>
+          <View style={styles.rowBetweenCenter}>
+            <Text style={{ fontSize: 11, fontWeight: '800', color: connectionMode === 'OFFLINE' ? '#FCA5A5' : '#34D399' }}>
+              {connectionMode === 'OFFLINE'
+                ? 'PI GATEWAY OFFLINE'
+                : routeMode === 'CLOUD_RELAY'
+                  ? 'CLOUD SERVER · CONNECTED'
+                  : 'ON-SITE DIRECT · PI ONLINE'}
+            </Text>
+            <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#CBD5E1' }}>
+              {gatewayRuntime ? `SCADA (${gatewayRuntime.scadaClients}) · Mobile (${gatewayRuntime.mobileClients})` : 'Connecting...'}
+            </Text>
+          </View>
+          {gatewayRuntime && (
+            <>
+              <Text style={{ fontSize: 11, color: '#E2E8F0' }}>
+                {gatewayRuntime.gatewayId} · CPU {gatewayRuntime.cpuTempC ?? '--'}°C · RAM {gatewayRuntime.memFreeMb ?? '--'} MB
+              </Text>
+              <Text style={{ fontSize: 11, fontWeight: '700', color: gatewayRuntime.controllerAttached ? '#34D399' : '#FBBF24' }}>
+                {gatewayRuntime.controllerAttached
+                  ? `USB Detected: ${gatewayRuntime.usbDevices.map((d) => d.port).join(', ')}`
+                  : '0 USB Controllers Attached (-- Wait USB)'}
+              </Text>
+              {gatewayRuntime.lastCommand && (
+                <Text style={{ fontSize: 10.5, color: '#34D399' }}>
+                  Last Cmd: {gatewayRuntime.lastCommand.actuator_id} ({gatewayRuntime.lastCommand.duration_sec}s) by {gatewayRuntime.lastCommand.issued_by}
+                </Text>
+              )}
+              {gatewayRuntime.lastPing && (
+                <Text style={{ fontSize: 10.5, color: '#38BDF8' }}>
+                  Last Ping: #{gatewayRuntime.lastPing.id}: {gatewayRuntime.lastPing.message} ({gatewayRuntime.lastPing.source})
+                </Text>
+              )}
+            </>
+          )}
+          <View style={styles.actionPairRow}>
+            <TouchableOpacity
+              style={[styles.crumbChip, { flex: 1, alignItems: 'center' }]}
+              onPress={async () => {
+                const res = await onScanGateway();
+                setGatewayFeedback(res.message);
+                setTimeout(() => setGatewayFeedback(null), 3000);
+              }}
+            >
+              <Text style={[styles.crumbChipText, { color: '#15803D' }]}>Scan USB</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={[styles.crumbChip, { flex: 1, alignItems: 'center' }]}
+              onPress={async () => {
+                const ok = await onSendPing('Ping from Mobile Farms');
+                setGatewayFeedback(ok ? 'Ping sent to Pi & SCADA.' : 'Pi unreachable.');
+                setTimeout(() => setGatewayFeedback(null), 3000);
+              }}
+            >
+              <Text style={[styles.crumbChipText, { color: '#0369A1' }]}>Ping Pi</Text>
+            </TouchableOpacity>
+          </View>
+          {gatewayFeedback && (
+            <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#34D399' }}>{gatewayFeedback}</Text>
+          )}
+        </View>
+      )}
 
       {farms.map((farm) => {
         const isEditing = editingFarmId === farm.id;

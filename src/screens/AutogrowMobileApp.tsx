@@ -106,10 +106,15 @@ export const AutogrowMobileApp: React.FC = () => {
     activeAlarms,
     setpoint,
     connectionMode,
+    routeMode,
     endpointUrl,
+    cloudEndpointUrl,
+    gatewayRuntime,
+    linkNotice,
     hasToken,
     configureConnection,
     resetToDemoMode,
+    sendGatewayPing,
     triggerActuatorPulse,
     acknowledgeAlarm,
   } = useMobileTelemetry();
@@ -302,13 +307,20 @@ export const AutogrowMobileApp: React.FC = () => {
     setTimeout(() => setPulseFeedback(null), 2800);
   };
 
+  const isWaitingForUsb =
+    connectionMode === 'CONNECTED' &&
+    routeMode !== 'DEMO_SAFE' &&
+    Boolean(gatewayRuntime && !gatewayRuntime.controllerAttached);
+
   const statusBadgeText =
     connectionMode === 'CONNECTED'
-      ? 'TLS EDGE ONLINE'
+      ? routeMode === 'CLOUD_RELAY'
+        ? 'CLOUD CONNECTED'
+        : 'ON-SITE PI ONLINE'
       : connectionMode === 'CONNECTING'
         ? 'CONNECTING...'
         : connectionMode === 'OFFLINE'
-          ? 'EDGE OFFLINE'
+          ? 'PI OFFLINE'
           : 'SAFE DEMO MODE';
 
   const statusBadgeColor =
@@ -326,6 +338,7 @@ export const AutogrowMobileApp: React.FC = () => {
         : '#FEF3C7';
 
   const getLiveSensorDisplayValue = (sensor: AttachedSensor): string => {
+    if (isWaitingForUsb) return '--';
     switch (sensor.type) {
       case 'ec':
         return metrics.ec.toFixed(2);
@@ -494,9 +507,13 @@ export const AutogrowMobileApp: React.FC = () => {
               farms={farms}
               attentionCount={attentionCount}
               connectionMode={connectionMode}
+              routeMode={routeMode}
+              gatewayRuntime={gatewayRuntime}
               statusBadgeText={statusBadgeText}
               statusBadgeColor={statusBadgeColor}
               statusBadgeBg={statusBadgeBg}
+              onScanGateway={() => rescanGateway(gateways[0]?.id || 'IL-PI-01')}
+              onSendPing={sendGatewayPing}
               onOpenFarm={(farmId) => {
                 selectFarm(farmId);
                 navigateTo('facilities');
@@ -1213,17 +1230,34 @@ export const AutogrowMobileApp: React.FC = () => {
               {/* ==================== BELOW: LIVE SENSOR READINGS FROM INTELLILINK ==================== */}
               <View style={{ marginTop: 6 }}>
                 <Text style={styles.sectionHeading}>
-                  Sensor Readings ({selectedController.sensors.length})
+                  Sensor Readings ({isWaitingForUsb ? '0 USB' : selectedController.sensors.length})
                 </Text>
                 <Text style={styles.mutedSmall}>
-                  Live telemetry read via {selectedController.intelliLinkId}
+                  {isWaitingForUsb
+                    ? `Pi ${gatewayRuntime?.gatewayId} Online · 0 USB probes attached (Plug in controller)`
+                    : `Live telemetry read via ${selectedController.intelliLinkId}`}
                 </Text>
               </View>
 
+              {isWaitingForUsb && (
+                <View style={{ backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#F59E0B', borderRadius: 10, padding: 10 }}>
+                  <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#92400E' }}>
+                    Pi Gateway Connected (CPU {gatewayRuntime?.cpuTempC ?? '--'}°C · SCADA {gatewayRuntime?.scadaClients ?? 0}) — Waiting for IntelliDose / IntelliClimate USB cable.
+                  </Text>
+                </View>
+              )}
+
               <View style={styles.whiteCardCenter}>
                 <Text style={styles.cardUpperLabel}>PLANT FOOD STRENGTH (EC)</Text>
-                <EcGaugeSvg ec={metrics.ec} target={targetEC} lowLimit={1.4} highLimit={2.4} />
+                <EcGaugeSvg ec={isWaitingForUsb ? 0 : metrics.ec} target={targetEC} lowLimit={1.4} highLimit={2.4} />
                 {(() => {
+                  if (isWaitingForUsb) {
+                    return (
+                      <Text style={[styles.metricOkText, { color: '#B45309' }]}>
+                        -- mS/cm (Waiting for USB EC Probe)
+                      </Text>
+                    );
+                  }
                   const v = getPlainMetricVerdict('ec', metrics.ec, {
                     low: ctrlSettings.ecLowLimit,
                     high: ctrlSettings.ecHighLimit,
@@ -1242,8 +1276,11 @@ export const AutogrowMobileApp: React.FC = () => {
                     <Droplet size={13} color="#0284C7" />
                     <Text style={styles.metricTileLabel}>Water Balance (pH)</Text>
                   </View>
-                  <Text style={styles.metricTileVal}>{metrics.ph.toFixed(2)}</Text>
+                  <Text style={styles.metricTileVal}>{isWaitingForUsb ? '--' : metrics.ph.toFixed(2)}</Text>
                   {(() => {
+                    if (isWaitingForUsb) {
+                      return <Text style={[styles.metricOkText, { color: '#B45309' }]}>No USB pH Probe</Text>;
+                    }
                     const v = getPlainMetricVerdict('ph', metrics.ph, {
                       low: ctrlSettings.phLowLimit,
                       high: ctrlSettings.phHighLimit,
@@ -1260,8 +1297,11 @@ export const AutogrowMobileApp: React.FC = () => {
                     <Thermometer size={13} color="#D97706" />
                     <Text style={styles.metricTileLabel}>Water Temp</Text>
                   </View>
-                  <Text style={styles.metricTileVal}>{metrics.temp_water.toFixed(1)}°C</Text>
+                  <Text style={styles.metricTileVal}>{isWaitingForUsb ? '--' : `${metrics.temp_water.toFixed(1)}°C`}</Text>
                   {(() => {
+                    if (isWaitingForUsb) {
+                      return <Text style={[styles.metricOkText, { color: '#B45309' }]}>No Water Sensor</Text>;
+                    }
                     const v = getPlainMetricVerdict('temp', metrics.temp_water);
                     return (
                       <Text style={[styles.metricOkText, v.isWarning && { color: '#D97706' }]}>
@@ -1275,31 +1315,31 @@ export const AutogrowMobileApp: React.FC = () => {
               <View style={styles.kpiRow3}>
                 <View style={styles.kpiCard}>
                   <Text style={styles.climateMicroLabel}>AIR TEMP</Text>
-                  <Text style={styles.climateVal}>{metrics.temp_air.toFixed(1)}°C</Text>
+                  <Text style={styles.climateVal}>{isWaitingForUsb ? '--' : `${metrics.temp_air.toFixed(1)}°C`}</Text>
                 </View>
                 <View style={styles.kpiCard}>
                   <Text style={styles.climateMicroLabel}>LEAF DRINK (VPD)</Text>
                   <Text style={[styles.climateVal, { color: '#15803D' }]}>
-                    {metrics.vpd.toFixed(2)} kPa
+                    {isWaitingForUsb ? '--' : `${metrics.vpd.toFixed(2)} kPa`}
                   </Text>
                 </View>
                 <View style={styles.kpiCard}>
                   <Text style={styles.climateMicroLabel}>AIR CO2</Text>
-                  <Text style={styles.climateVal}>{metrics.co2}</Text>
+                  <Text style={styles.climateVal}>{isWaitingForUsb ? '--' : metrics.co2}</Text>
                 </View>
               </View>
 
               <View style={styles.whiteCardCenter}>
                 <Text style={styles.cardUpperLabel}>ROOT WETNESS (VWC)</Text>
-                <Text style={styles.hugeMonoValue}>{metrics.vwc.toFixed(1)}%</Text>
+                <Text style={styles.hugeMonoValue}>{isWaitingForUsb ? '--' : `${metrics.vwc.toFixed(1)}%`}</Text>
                 <Text style={styles.metricOkText}>
-                  {getPlainMetricVerdict('vwc', metrics.vwc).verdict} · Optimal: 60% – 68%
+                  {isWaitingForUsb ? 'Waiting for USB probe · Optimal: 60% – 68%' : `${getPlainMetricVerdict('vwc', metrics.vwc).verdict} · Optimal: 60% – 68%`}
                 </Text>
                 <View style={styles.progressTrack}>
                   <View
                     style={[
                       styles.progressFill,
-                      { width: `${Math.min(100, metrics.vwc)}%` },
+                      { width: `${isWaitingForUsb ? 0 : Math.min(100, metrics.vwc)}%` },
                     ]}
                   />
                 </View>
@@ -1379,11 +1419,17 @@ export const AutogrowMobileApp: React.FC = () => {
               operatorProfile={operatorProfile}
               cropRecipes={cropRecipes}
               endpointUrl={endpointUrl}
+              cloudEndpointUrl={cloudEndpointUrl}
               hasToken={hasToken}
               connectionMode={connectionMode}
+              routeMode={routeMode}
+              gatewayRuntime={gatewayRuntime}
+              linkNotice={linkNotice}
               onUpdateProfile={updateOperatorProfile}
               onConfigureConnection={configureConnection}
               onResetCredentials={resetToDemoMode}
+              onSendPing={sendGatewayPing}
+              onScanUsb={() => rescanGateway(gateways[0]?.id || 'IL-PI-01')}
             />
           )}
         </ScrollView>

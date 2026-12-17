@@ -23,6 +23,33 @@ export type DosingMode = 'Auto' | 'Manual' | 'Off';
 
 export type ConnectionMode = 'DEMO_SAFE' | 'CONNECTED' | 'CONNECTING' | 'OFFLINE';
 
+export type GatewayRouteMode = 'DIRECT_LAN' | 'CLOUD_RELAY' | 'DEMO_SAFE';
+
+export interface GatewayRuntimeStatus {
+  gatewayId: string;
+  hardwareUid: string;
+  cpuTempC: number | null;
+  memFreeMb: number | null;
+  uptimeSeconds: number;
+  osUptimeSeconds: number | null;
+  controllerAttached: boolean;
+  usbDevices: Array<{ port: string; model: string; serial: string; status: string }>;
+  lastUsbScanAt?: string;
+  connectedWsClients: number;
+  scadaClients: number;
+  mobileClients: number;
+  lastPing?: { id: string; source: string; message: string; timestamp: string } | null;
+  lastCommand?: {
+    command_id: string;
+    actuator_id: string;
+    action: string;
+    duration_sec: number;
+    issued_by: string;
+    executed_at: string;
+  } | null;
+  relayMode?: boolean;
+}
+
 export type FacilityType =
   | 'greenhouse'
   | 'polyhouse'

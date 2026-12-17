@@ -25,6 +25,8 @@ import type {
   CropRecipe,
   FacilityNode,
   FarmEstate,
+  GatewayRouteMode,
+  GatewayRuntimeStatus,
   HistoricalAlarmRecord,
   IntelliLinkGateway,
   OperatorProfile,
@@ -1262,27 +1264,40 @@ interface ProfileViewProps {
   operatorProfile: OperatorProfile;
   cropRecipes: CropRecipe[];
   endpointUrl: string;
+  cloudEndpointUrl: string;
   hasToken: boolean;
   connectionMode: ConnectionMode;
+  routeMode: GatewayRouteMode;
+  gatewayRuntime: GatewayRuntimeStatus | null;
+  linkNotice: string | null;
   onUpdateProfile: (
     nextProfile: OperatorProfile
   ) => { ok: true } | { ok: false; error: string };
   onConfigureConnection: (
     rawEndpoint: string,
-    token: string
+    token: string,
+    rawCloudEndpoint?: string
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
   onResetCredentials: () => Promise<void>;
+  onSendPing: (msg?: string) => Promise<boolean>;
+  onScanUsb: () => Promise<{ ok: boolean; message: string }>;
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
   operatorProfile,
   cropRecipes,
   endpointUrl,
+  cloudEndpointUrl,
   hasToken,
   connectionMode,
+  routeMode,
+  gatewayRuntime,
+  linkNotice,
   onUpdateProfile,
   onConfigureConnection,
   onResetCredentials,
+  onSendPing,
+  onScanUsb,
 }) => {
   const [showSiteWalkthrough, setShowSiteWalkthrough] = useState(false);
   const [showRecipeManual, setShowRecipeManual] = useState(false);
@@ -1302,6 +1317,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   const [showTechLink, setShowTechLink] = useState(false);
   const [urlInput, setUrlInput] = useState(endpointUrl);
+  const [cloudUrlInput, setCloudUrlInput] = useState(cloudEndpointUrl);
   const [tokenInput, setTokenInput] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -1330,15 +1346,15 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const handleSaveEdge = async () => {
     setErrorMsg(null);
     setStatusMsg(null);
-    const res = await onConfigureConnection(urlInput, tokenInput);
+    const res = await onConfigureConnection(urlInput, tokenInput, cloudUrlInput);
     if (!res.ok) {
       setErrorMsg(res.error);
       return;
     }
     setTokenInput('');
     setStatusMsg(
-      urlInput.trim()
-        ? 'Site bridge TLS connection saved securely.'
+      urlInput.trim() || cloudUrlInput.trim()
+        ? 'Dual-mode gateway configuration saved & connected.'
         : 'Switched to Safe Demo Simulation Mode.'
     );
   };
@@ -1346,6 +1362,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const handleWipe = async () => {
     await onResetCredentials();
     setUrlInput('');
+    setCloudUrlInput('');
     setTokenInput('');
     setErrorMsg(null);
     setStatusMsg('Credentials cleared. Running in Safe Demo Mode.');
@@ -1604,15 +1621,36 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         {showTechLink && (
           <View style={{ marginTop: 10 }}>
             <Text style={{ fontSize: 11, color: '#4B5563', lineHeight: 16, marginBottom: 8 }}>
-              Optional: connect directly to a custom on-site IntelliLink Raspberry Pi API
-              using HTTPS encryption (cleartext public HTTP is blocked for safety).
+              On-Site Direct LAN is tried first (~1s). When away from the farm, the app automatically switches to your Cloud Server URL.
             </Text>
 
-            <Text style={styles.inputLabel}>Site Server URL (HTTPS or Private LAN)</Text>
+            <View style={[styles.presetRow, { marginBottom: 8 }]}>
+              <TouchableOpacity
+                style={styles.presetBtn}
+                onPress={() => setUrlInput('http://10.60.23.236:8080')}
+              >
+                <Text style={styles.presetText}>Use Pi (10.60.23.236:8080)</Text>
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.inputLabel}>1. On-Site Direct Pi URL (Farm Wi-Fi / Hotspot)</Text>
             <TextInput
               value={urlInput}
               onChangeText={setUrlInput}
               placeholder="https://edge.yourfarm.com or http://192.168.1.50:8080"
+              placeholderTextColor="#9CA3AF"
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={styles.textInput}
+            />
+
+            <Text style={[styles.inputLabel, { marginTop: 10 }]}>
+              2. Off-Site Cloud Server URL (Optional Fallback)
+            </Text>
+            <TextInput
+              value={cloudUrlInput}
+              onChangeText={setCloudUrlInput}
+              placeholder="https://api.autogrow.my or http://10.60.23.229:8090"
               placeholderTextColor="#9CA3AF"
               autoCapitalize="none"
               autoCorrect={false}
@@ -1633,6 +1671,41 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               style={styles.textInput}
             />
 
+            {connectionMode !== 'DEMO_SAFE' && gatewayRuntime && (
+              <View style={{ marginTop: 10, padding: 10, borderRadius: 8, backgroundColor: '#0F172A', gap: 4 }}>
+                <Text style={{ fontSize: 11, fontWeight: '800', color: '#34D399' }}>
+                  {routeMode === 'CLOUD_RELAY' ? 'CLOUD RELAY ACTIVE' : 'ON-SITE DIRECT ACTIVE'} · {gatewayRuntime.gatewayId}
+                </Text>
+                <Text style={{ fontSize: 10.5, color: '#CBD5E1' }}>
+                  CPU {gatewayRuntime.cpuTempC ?? '--'}°C · Free {gatewayRuntime.memFreeMb ?? '--'} MB · SCADA ({gatewayRuntime.scadaClients}) · Mobile ({gatewayRuntime.mobileClients})
+                </Text>
+                <Text style={{ fontSize: 10.5, color: gatewayRuntime.controllerAttached ? '#34D399' : '#FBBF24' }}>
+                  USB: {gatewayRuntime.controllerAttached ? `${gatewayRuntime.usbDevices.length} Attached` : '0 USB Controllers Attached'}
+                </Text>
+                <View style={[styles.actionPairRow, { marginTop: 4 }]}>
+                  <TouchableOpacity
+                    style={[styles.crumbChip, { flex: 1, alignItems: 'center' }]}
+                    onPress={async () => {
+                      const ok = await onSendPing('Ping from Mobile Profile');
+                      setStatusMsg(ok ? 'Ping sent to Pi & SCADA.' : 'Ping failed — check gateway link.');
+                    }}
+                  >
+                    <Text style={[styles.crumbChipText, { color: '#0369A1' }]}>Ping Pi</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[styles.crumbChip, { flex: 1, alignItems: 'center' }]}
+                    onPress={async () => {
+                      const res = await onScanUsb();
+                      setStatusMsg(res.message);
+                    }}
+                  >
+                    <Text style={[styles.crumbChipText, { color: '#15803D' }]}>Scan USB</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            )}
+
+            {linkNotice && <Text style={[styles.mutedSmall, { marginTop: 6, color: '#B45309' }]}>{linkNotice}</Text>}
             {errorMsg && <Text style={styles.errorText}>{errorMsg}</Text>}
             {statusMsg && <Text style={styles.successText}>{statusMsg}</Text>}
 

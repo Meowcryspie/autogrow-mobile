@@ -29,6 +29,7 @@ export function isPrivateOrLoopbackHost(hostname: string): boolean {
   if (lower === 'localhost' || lower === '127.0.0.1' || lower === '[::1]') {
     return true;
   }
+  if (/^[a-z0-9-]+\.local$/.test(lower)) return true;
   if (/^192\.168\.\d{1,3}\.\d{1,3}$/.test(lower)) return true;
   if (/^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(lower)) return true;
   const match172 = /^172\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(lower);
