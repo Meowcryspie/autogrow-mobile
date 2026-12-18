@@ -192,6 +192,9 @@ export const AutogrowMobileApp: React.FC = () => {
   const dockPosRef = useRef(dockPos);
   dockPosRef.current = dockPos;
   const dragStartDockRef = useRef(dockPos);
+  const dockTouchActiveRef = useRef<boolean>(false);
+  const suppressDockPressRef = useRef<boolean>(false);
+  const suppressDockTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const isDeepRef = useRef<boolean>(isDeepScreen);
   isDeepRef.current = isDeepScreen;
 
@@ -264,13 +267,18 @@ export const AutogrowMobileApp: React.FC = () => {
 
   const swipeResponder = useRef(
     PanResponder.create({
+      onStartShouldSetPanResponderCapture: () => {
+        dockTouchActiveRef.current = false;
+        return false;
+      },
       onMoveShouldSetPanResponder: (_, g) =>
         isDeepRef.current &&
+        !dockTouchActiveRef.current &&
         !pendingPulseRef.current &&
         Math.abs(g.dx) > 26 &&
         Math.abs(g.dx) > Math.abs(g.dy) * 2.2,
       onPanResponderRelease: (_, g) => {
-        if (!isDeepRef.current || pendingPulseRef.current) return;
+        if (!isDeepRef.current || dockTouchActiveRef.current || pendingPulseRef.current) return;
         const swipedRight = g.dx > 64 && Math.abs(g.dy) < 42;
         const pulledInFromRightEdge =
           g.x0 >= containerWidthRef.current - 56 &&
@@ -377,9 +385,23 @@ export const AutogrowMobileApp: React.FC = () => {
     activeAlarms.length + thresholdBreaches.length + unconfiguredAlarmDevices.length;
   const dockPanResponder = useRef(
     PanResponder.create({
+      onStartShouldSetPanResponderCapture: () => {
+        if (suppressDockTimeoutRef.current) {
+          clearTimeout(suppressDockTimeoutRef.current);
+          suppressDockTimeoutRef.current = null;
+        }
+        suppressDockPressRef.current = false;
+        dockTouchActiveRef.current = true;
+        return false;
+      },
       onStartShouldSetPanResponder: () => false,
-      onMoveShouldSetPanResponder: (_, g) => Math.hypot(g.dx, g.dy) > 6,
+      onMoveShouldSetPanResponderCapture: (_, g) => Math.hypot(g.dx, g.dy) > 5,
+      onMoveShouldSetPanResponder: (_, g) => Math.hypot(g.dx, g.dy) > 5,
+      onPanResponderTerminationRequest: () => false,
+      onShouldBlockNativeResponder: () => true,
       onPanResponderGrant: () => {
+        dockTouchActiveRef.current = true;
+        suppressDockPressRef.current = true;
         dragStartDockRef.current = dockPosRef.current;
       },
       onPanResponderMove: (_, g) => {
@@ -388,6 +410,18 @@ export const AutogrowMobileApp: React.FC = () => {
         const nextRight = Math.max(10, Math.min(maxRight, dragStartDockRef.current.right - g.dx));
         const nextBottom = Math.max(68, Math.min(maxBottom, dragStartDockRef.current.bottom - g.dy));
         setDockPos({ right: nextRight, bottom: nextBottom });
+      },
+      onPanResponderRelease: () => {
+        dockTouchActiveRef.current = false;
+        suppressDockTimeoutRef.current = setTimeout(() => {
+          suppressDockPressRef.current = false;
+        }, 250);
+      },
+      onPanResponderTerminate: () => {
+        dockTouchActiveRef.current = false;
+        suppressDockTimeoutRef.current = setTimeout(() => {
+          suppressDockPressRef.current = false;
+        }, 250);
       },
     })
   ).current;
@@ -1463,13 +1497,18 @@ export const AutogrowMobileApp: React.FC = () => {
                 right: dockPos.right,
                 bottom: dockPos.bottom,
               },
+              Platform.OS === 'web'
+                ? ({ touchAction: 'none', userSelect: 'none', WebkitUserSelect: 'none' } as any)
+                : null,
             ]}
           >
             {isDeepScreen && (
               <TouchableOpacity
                 testID="floating-back-btn"
                 accessibilityLabel={`Back to ${SCREEN_LABELS[previousScreen]}`}
-                onPress={goBack}
+                onPress={() => {
+                  if (!suppressDockPressRef.current) goBack();
+                }}
                 activeOpacity={0.85}
                 style={styles.floatingBackPill}
               >
@@ -1481,7 +1520,9 @@ export const AutogrowMobileApp: React.FC = () => {
               <TouchableOpacity
                 testID="floating-filter-btn"
                 accessibilityLabel="Filter view"
-                onPress={() => setShowFilterModal((v) => !v)}
+                onPress={() => {
+                  if (!suppressDockPressRef.current) setShowFilterModal((v) => !v);
+                }}
                 activeOpacity={0.85}
                 style={[
                   styles.floatingFilterBtn,
@@ -1496,7 +1537,9 @@ export const AutogrowMobileApp: React.FC = () => {
               <TouchableOpacity
                 testID="floating-add-btn"
                 accessibilityLabel={fabAddConfig.label}
-                onPress={fabAddConfig.onPress}
+                onPress={() => {
+                  if (!suppressDockPressRef.current) fabAddConfig.onPress();
+                }}
                 activeOpacity={0.85}
                 style={[
                   styles.floatingAddBtn,
