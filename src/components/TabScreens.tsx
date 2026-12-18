@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Platform, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Linking, Platform, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { hasNativeCameraDriver, LATEST_CAMERA_APK_URL } from './QrScannerModal';
 import {
   Activity,
   Bell,
@@ -1378,7 +1379,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     try {
       const check = await Updates.checkForUpdateAsync();
       if (!check.isAvailable) {
-        setOtaStatusMsg('You already have the latest version installed.');
+        const shortId = Updates.updateId ? Updates.updateId.slice(0, 8) : 'embedded';
+        setOtaStatusMsg(`Already on latest OTA (${shortId}). Note: native features like Camera QR require the latest APK.`);
         return;
       }
       setOtaStatusMsg('Downloading new update from Expo Cloud CDN...');
@@ -1579,26 +1581,53 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       {/* Expo Cloud CDN OTA Updater */}
       <View style={styles.whiteCard}>
         <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#111827', marginBottom: 4 }}>
-          App Version & Cloud OTA Updates
+          App Version, Camera Driver & OTA Updates
         </Text>
-        <Text style={{ fontSize: 11.5, color: '#6B7280', marginBottom: 8 }}>
+        <Text style={{ fontSize: 11.5, color: '#6B7280', marginBottom: 4 }}>
           Version 1.0.0 · Channel:{' '}
           {Updates.channel || (Platform.OS === 'web' ? 'web' : 'expo-go / local')}
+          {Updates.updateId ? ` · OTA ${Updates.updateId.slice(0, 8)}` : ''}
+        </Text>
+        <Text
+          style={{
+            fontSize: 11.5,
+            fontWeight: '700',
+            color: hasNativeCameraDriver() ? '#15803D' : '#B45309',
+            marginBottom: 8,
+          }}
+        >
+          {Platform.OS === 'web'
+            ? 'Web QR Mode: Browser Camera + Payload Input'
+            : hasNativeCameraDriver()
+              ? 'Native Camera QR Driver: Installed & Ready'
+              : 'Camera QR Driver: Missing (Installed Dec-1 APK · Manual IP/QR works, install new APK for Camera)'}
         </Text>
         {otaStatusMsg && (
           <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#15803D', marginBottom: 8 }}>
             {otaStatusMsg}
           </Text>
         )}
-        <TouchableOpacity
-          style={[styles.secondaryOutlineBtn, { marginTop: 0 }]}
-          disabled={isCheckingOta}
-          onPress={handleCheckOtaUpdate}
-        >
-          <Text style={styles.secondaryOutlineText}>
-            {isCheckingOta ? 'Checking...' : 'Check for OTA Update'}
-          </Text>
-        </TouchableOpacity>
+        <View style={{ gap: 8 }}>
+          {!hasNativeCameraDriver() && Platform.OS !== 'web' && (
+            <TouchableOpacity
+              style={[styles.primaryEmeraldBtn, { paddingVertical: 10 }]}
+              onPress={() => {
+                void Linking.openURL(LATEST_CAMERA_APK_URL);
+              }}
+            >
+              <Text style={styles.primaryDarkBtnText}>Download Latest Camera APK</Text>
+            </TouchableOpacity>
+          )}
+          <TouchableOpacity
+            style={[styles.secondaryOutlineBtn, { marginTop: 0 }]}
+            disabled={isCheckingOta}
+            onPress={handleCheckOtaUpdate}
+          >
+            <Text style={styles.secondaryOutlineText}>
+              {isCheckingOta ? 'Checking...' : 'Check for OTA Update'}
+            </Text>
+          </TouchableOpacity>
+        </View>
       </View>
 
       {/* Collapsed Technician / Server Link Settings */}

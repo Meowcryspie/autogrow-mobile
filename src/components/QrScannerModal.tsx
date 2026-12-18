@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Linking,
   Modal,
   Platform,
   ScrollView,
@@ -10,8 +11,11 @@ import {
 } from 'react-native';
 import { requireOptionalNativeModule } from 'expo';
 import type { BarcodeScanningResult } from 'expo-camera';
-import { AlertTriangle, Camera, QrCode, RefreshCw, X } from 'lucide-react-native';
+import { AlertTriangle, Camera, Download, QrCode, RefreshCw, X } from 'lucide-react-native';
 import { mobileStyles as styles } from '../styles/mobileStyles';
+
+export const LATEST_CAMERA_APK_URL =
+  'https://expo.dev/artifacts/eas/rAsJr2ccTNOsUI2z6lOAwBjHUns2SKQiFZkVyI7cfRc.apk';
 
 export interface QrScannerModalProps {
   visible: boolean;
@@ -49,6 +53,15 @@ class CameraViewErrorBoundary extends React.Component<
   }
 }
 
+export function hasNativeCameraDriver(): boolean {
+  if (Platform.OS === 'web') return true;
+  try {
+    return Boolean(requireOptionalNativeModule('ExpoCamera'));
+  } catch {
+    return false;
+  }
+}
+
 function loadExpoCameraSafe(): {
   CameraView: React.ComponentType<any>;
   Camera: {
@@ -57,7 +70,7 @@ function loadExpoCameraSafe(): {
   };
 } | null {
   try {
-    if (Platform.OS !== 'web' && !requireOptionalNativeModule('ExpoCamera')) {
+    if (!hasNativeCameraDriver()) {
       return null;
     }
     // Lazy require avoids crashing older OTA APKs compiled without ExpoCamera native code.
@@ -83,12 +96,12 @@ export function QrScannerModal({
   onClose,
 }: QrScannerModalProps) {
   const [cameraModule, setCameraModule] = useState<ReturnType<typeof loadExpoCameraSafe>>(null);
+  const [nativeMissing, setNativeMissing] = useState(false);
   const [hasPermission, setHasPermission] = useState<boolean | null>(null);
   const [manualText, setManualText] = useState('');
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
   const [scanLocked, setScanLocked] = useState(false);
-  const [cameraEnabled, setCameraEnabled] = useState(true);
   const processingRef = useRef(false);
 
   useEffect(() => {
@@ -97,18 +110,15 @@ export function QrScannerModal({
     setFeedbackError(null);
     setCameraError(null);
     setScanLocked(false);
-    setCameraEnabled(true);
     processingRef.current = false;
 
-    const mod = loadExpoCameraSafe();
+    const nativeAvailable = hasNativeCameraDriver();
+    const mod = nativeAvailable ? loadExpoCameraSafe() : null;
+    setNativeMissing(Platform.OS !== 'web' && !nativeAvailable);
     setCameraModule(mod);
+
     if (!mod) {
       setHasPermission(false);
-      setCameraError(
-        Platform.OS === 'web'
-          ? 'Camera preview unavailable — paste QR payload below.'
-          : 'Live camera QR requires installing the new APK build. Paste QR payload below for now.'
-      );
       return;
     }
 
@@ -138,7 +148,7 @@ export function QrScannerModal({
   const submitPayload = async (raw: string) => {
     const clean = raw.trim();
     if (!clean) {
-      setFeedbackError('Paste or scan a valid QR code first.');
+      setFeedbackError('Enter a Pi IP, Hostname, or QR code first.');
       return;
     }
     setFeedbackError(null);
@@ -147,7 +157,7 @@ export function QrScannerModal({
       setManualText('');
       onClose();
     } else {
-      setFeedbackError(res.error || 'Unrecognized QR payload.');
+      setFeedbackError(res.error || 'Unrecognized payload.');
       setScanLocked(true);
     }
   };
@@ -171,9 +181,7 @@ export function QrScannerModal({
   };
 
   const CameraViewComp = cameraModule?.CameraView;
-  const canRenderCamera = Boolean(
-    CameraViewComp && hasPermission && cameraEnabled && !cameraError
-  );
+  const canRenderCamera = Boolean(CameraViewComp && hasPermission && !cameraError);
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -181,7 +189,7 @@ export function QrScannerModal({
         <View style={[styles.modalBox, { padding: 16, maxHeight: '90%' }]}>
           <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
             <View style={styles.rowBetweenStart}>
-              <View style={{ flex: 1 }}>
+              <View style={{ flex: 1, minWidth: 0 }}>
                 <View style={styles.rowGap8}>
                   <QrCode size={18} color="#15803D" />
                   <Text style={styles.modalTitle}>{title}</Text>
@@ -198,115 +206,128 @@ export function QrScannerModal({
               </TouchableOpacity>
             </View>
 
-            {/* Camera Viewfinder */}
-            <View
-              style={{
-                height: 210,
-                borderRadius: 12,
-                overflow: 'hidden',
-                backgroundColor: '#0F172A',
-                borderWidth: 1,
-                borderColor: '#334155',
-                justifyContent: 'center',
-                alignItems: 'center',
-              }}
-            >
-              {canRenderCamera && CameraViewComp ? (
-                <CameraViewErrorBoundary onError={(msg) => setCameraError(msg)}>
-                  <View style={{ width: '100%', height: '100%', position: 'relative' }}>
-                    <CameraViewComp
-                      style={{ width: '100%', height: '100%' }}
-                      facing="back"
-                      barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-                      onBarcodeScanned={scanLocked ? undefined : handleBarcodeScanned}
-                      onMountError={(ev: { message?: string }) => {
-                        setCameraError(
-                          ev?.message || 'Hardware camera unavailable on this device.'
-                        );
-                      }}
-                    />
-                    <View
-                      pointerEvents="none"
-                      style={{
-                        position: 'absolute',
-                        top: 28,
-                        left: '22%',
-                        right: '22%',
-                        bottom: 28,
-                        borderWidth: 2,
-                        borderColor: scanLocked ? '#F59E0B' : '#22C55E',
-                        borderRadius: 10,
-                      }}
-                    />
-                  </View>
-                </CameraViewErrorBoundary>
-              ) : (
-                <View style={{ padding: 16, alignItems: 'center', gap: 10 }}>
-                  <Camera size={28} color="#94A3B8" />
-                  <Text
-                    style={{
-                      color: '#E2E8F0',
-                      fontSize: 12,
-                      fontWeight: '700',
-                      textAlign: 'center',
-                    }}
-                  >
-                    {cameraError
-                      ? 'Camera Unavailable — Paste Payload Below'
-                      : cameraModule && hasPermission === false
-                        ? 'Camera permission is needed to scan physical box labels.'
-                        : Platform.OS === 'web'
-                          ? 'Enable browser camera permission or paste sticker code below.'
-                          : 'Preparing optical QR scanner...'}
+            {/* Camera Viewfinder OR Compact APK Camera Notice */}
+            {nativeMissing ? (
+              <View
+                style={{
+                  backgroundColor: '#0F172A',
+                  borderRadius: 10,
+                  borderWidth: 1,
+                  borderColor: '#334155',
+                  padding: 12,
+                  gap: 8,
+                }}
+              >
+                <Text style={{ color: '#F8FAFC', fontSize: 12, fontWeight: '800' }}>
+                  Manual Pairing Active (Camera needs updated APK)
+                </Text>
+                <Text style={{ color: '#CBD5E1', fontSize: 11, lineHeight: 16 }}>
+                  Expo OTA updates UI/logic only and cannot add new native Android camera drivers to your older APK. Enter your Pi IP or paste the QR below right now, or download the new APK:
+                </Text>
+                <TouchableOpacity
+                  onPress={() => {
+                    void Linking.openURL(LATEST_CAMERA_APK_URL);
+                  }}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                    backgroundColor: '#1E293B',
+                    borderWidth: 1,
+                    borderColor: '#34D399',
+                    paddingVertical: 8,
+                    borderRadius: 8,
+                  }}
+                >
+                  <Download size={14} color="#34D399" />
+                  <Text style={{ color: '#34D399', fontSize: 11.5, fontWeight: '800' }}>
+                    Download New Camera APK
                   </Text>
-                  {cameraError ? (
-                    <Text style={{ color: '#94A3B8', fontSize: 10.5, textAlign: 'center' }}>
-                      {cameraError}
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <View
+                style={{
+                  height: 200,
+                  borderRadius: 12,
+                  overflow: 'hidden',
+                  backgroundColor: '#0F172A',
+                  borderWidth: 1,
+                  borderColor: '#334155',
+                  justifyContent: 'center',
+                  alignItems: 'center',
+                }}
+              >
+                {canRenderCamera && CameraViewComp ? (
+                  <CameraViewErrorBoundary onError={(msg) => setCameraError(msg)}>
+                    <View style={{ width: '100%', height: '100%', position: 'relative' }}>
+                      <CameraViewComp
+                        style={{ width: '100%', height: '100%' }}
+                        facing="back"
+                        barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+                        onBarcodeScanned={scanLocked ? undefined : handleBarcodeScanned}
+                        onMountError={(ev: { message?: string }) => {
+                          setCameraError(
+                            ev?.message || 'Camera preview unavailable — enter IP or QR below.'
+                          );
+                        }}
+                      />
+                      <View
+                        pointerEvents="none"
+                        style={{
+                          position: 'absolute',
+                          top: 26,
+                          left: '22%',
+                          right: '22%',
+                          bottom: 26,
+                          borderWidth: 2,
+                          borderColor: scanLocked ? '#F59E0B' : '#22C55E',
+                          borderRadius: 10,
+                        }}
+                      />
+                    </View>
+                  </CameraViewErrorBoundary>
+                ) : (
+                  <View style={{ padding: 16, alignItems: 'center', gap: 10 }}>
+                    <Camera size={26} color="#94A3B8" />
+                    <Text
+                      style={{
+                        color: '#E2E8F0',
+                        fontSize: 12,
+                        fontWeight: '700',
+                        textAlign: 'center',
+                      }}
+                    >
+                      {cameraError
+                        ? 'Camera Unavailable — Enter IP or Paste QR Below'
+                        : cameraModule && hasPermission === false
+                          ? 'Camera permission is needed to scan physical QR labels.'
+                          : Platform.OS === 'web'
+                            ? 'Allow browser camera or enter IP / paste QR below.'
+                            : 'Preparing optical QR scanner...'}
                     </Text>
-                  ) : null}
-                  {cameraModule && hasPermission === false && !cameraError ? (
-                    <TouchableOpacity
-                      onPress={() => {
-                        void requestCameraAccess();
-                      }}
-                      style={{
-                        backgroundColor: '#15803D',
-                        paddingHorizontal: 14,
-                        paddingVertical: 8,
-                        borderRadius: 8,
-                      }}
-                    >
-                      <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>
-                        Grant Camera Access
-                      </Text>
-                    </TouchableOpacity>
-                  ) : cameraModule && cameraError ? (
-                    <TouchableOpacity
-                      onPress={() => {
-                        setCameraError(null);
-                        setCameraEnabled(true);
-                      }}
-                      style={{
-                        backgroundColor: '#1E293B',
-                        paddingHorizontal: 12,
-                        paddingVertical: 6,
-                        borderRadius: 8,
-                        borderWidth: 1,
-                        borderColor: '#475569',
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        gap: 6,
-                      }}
-                    >
-                      <RefreshCw size={12} color="#E2E8F0" />
-                      <Text style={{ color: '#E2E8F0', fontSize: 11, fontWeight: '700' }}>
-                        Retry Camera
-                      </Text>
-                    </TouchableOpacity>
-                  ) : null}
-                </View>
-              )}
-            </View>
+                    {cameraModule && hasPermission === false && !cameraError ? (
+                      <TouchableOpacity
+                        onPress={() => {
+                          void requestCameraAccess();
+                        }}
+                        style={{
+                          backgroundColor: '#15803D',
+                          paddingHorizontal: 14,
+                          paddingVertical: 8,
+                          borderRadius: 8,
+                        }}
+                      >
+                        <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>
+                          Grant Camera Access
+                        </Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </View>
+                )}
+              </View>
+            )}
 
             {scanLocked ? (
               <TouchableOpacity
@@ -350,7 +371,7 @@ export function QrScannerModal({
               </View>
             ) : null}
 
-            {/* Paste / Sample Payload Fallback */}
+            {/* Direct IP / Paste Payload Form */}
             <View
               style={{
                 borderTopWidth: 1,
@@ -359,7 +380,7 @@ export function QrScannerModal({
                 gap: 8,
               }}
             >
-              <Text style={styles.inputLabel}>OR PASTE / ENTER QR PAYLOAD</Text>
+              <Text style={styles.inputLabel}>ENTER PI IP, HOSTNAME OR PASTE QR PAYLOAD</Text>
               <TextInput
                 value={manualText}
                 onChangeText={setManualText}
@@ -372,22 +393,22 @@ export function QrScannerModal({
                 style={[
                   styles.textInput,
                   {
-                    minHeight: 54,
+                    minHeight: 50,
                     textAlignVertical: 'top',
                     fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-                    fontSize: 11,
+                    fontSize: 11.5,
                   },
                 ]}
               />
-              <View style={styles.actionPairRow}>
+              <View style={{ gap: 8 }}>
                 <TouchableOpacity
                   onPress={() => {
                     void submitPayload(manualText);
                   }}
-                  style={[styles.primaryDarkBtn, { flex: 1 }]}
+                  style={[styles.primaryDarkBtn, { width: '100%' }]}
                 >
                   <QrCode size={14} color="#FFFFFF" />
-                  <Text style={styles.primaryDarkBtnText}>Apply QR Payload</Text>
+                  <Text style={styles.primaryDarkBtnText}>Apply QR / Connect</Text>
                 </TouchableOpacity>
                 {samplePayload ? (
                   <TouchableOpacity
@@ -399,7 +420,6 @@ export function QrScannerModal({
                       styles.secondaryOutlineBtn,
                       {
                         marginTop: 0,
-                        paddingHorizontal: 12,
                         borderColor: '#15803D',
                         backgroundColor: '#F0FDF4',
                       },

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Platform, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import {
   CheckSquare,
   ChevronDown,
@@ -198,70 +198,6 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
           </Text>
         </View>
       </View>
-
-      {connectionMode !== 'DEMO_SAFE' && (
-        <View style={{ backgroundColor: '#0F172A', borderRadius: 12, padding: 12, borderWidth: 1, borderColor: '#334155', gap: 6 }}>
-          <View style={styles.rowBetweenCenter}>
-            <Text style={{ fontSize: 11, fontWeight: '800', color: connectionMode === 'OFFLINE' ? '#FCA5A5' : '#34D399' }}>
-              {connectionMode === 'OFFLINE'
-                ? 'PI GATEWAY OFFLINE'
-                : routeMode === 'CLOUD_RELAY'
-                  ? 'CLOUD SERVER · CONNECTED'
-                  : 'ON-SITE DIRECT · PI ONLINE'}
-            </Text>
-            <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#CBD5E1' }}>
-              {gatewayRuntime ? `SCADA (${gatewayRuntime.scadaClients}) · Mobile (${gatewayRuntime.mobileClients})` : 'Connecting...'}
-            </Text>
-          </View>
-          {gatewayRuntime && (
-            <>
-              <Text style={{ fontSize: 11, color: '#E2E8F0' }}>
-                {gatewayRuntime.gatewayId} · CPU {gatewayRuntime.cpuTempC ?? '--'}°C · RAM {gatewayRuntime.memFreeMb ?? '--'} MB
-              </Text>
-              <Text style={{ fontSize: 11, fontWeight: '700', color: gatewayRuntime.controllerAttached ? '#34D399' : '#FBBF24' }}>
-                {gatewayRuntime.controllerAttached
-                  ? `USB Detected: ${gatewayRuntime.usbDevices.map((d) => d.port).join(', ')}`
-                  : '0 USB Controllers Attached (-- Wait USB)'}
-              </Text>
-              {gatewayRuntime.lastCommand && (
-                <Text style={{ fontSize: 10.5, color: '#34D399' }}>
-                  Last Cmd: {gatewayRuntime.lastCommand.actuator_id} ({gatewayRuntime.lastCommand.duration_sec}s) by {gatewayRuntime.lastCommand.issued_by}
-                </Text>
-              )}
-              {gatewayRuntime.lastPing && (
-                <Text style={{ fontSize: 10.5, color: '#38BDF8' }}>
-                  Last Ping: #{gatewayRuntime.lastPing.id}: {gatewayRuntime.lastPing.message} ({gatewayRuntime.lastPing.source})
-                </Text>
-              )}
-            </>
-          )}
-          <View style={styles.actionPairRow}>
-            <TouchableOpacity
-              style={[styles.crumbChip, { flex: 1, alignItems: 'center' }]}
-              onPress={async () => {
-                const res = await onScanGateway();
-                setGatewayFeedback(res.message);
-                setTimeout(() => setGatewayFeedback(null), 3000);
-              }}
-            >
-              <Text style={[styles.crumbChipText, { color: '#15803D' }]}>Scan USB</Text>
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={[styles.crumbChip, { flex: 1, alignItems: 'center' }]}
-              onPress={async () => {
-                const ok = await onSendPing('Ping from Mobile Farms');
-                setGatewayFeedback(ok ? 'Ping sent to Pi & SCADA.' : 'Pi unreachable.');
-                setTimeout(() => setGatewayFeedback(null), 3000);
-              }}
-            >
-              <Text style={[styles.crumbChipText, { color: '#0369A1' }]}>Ping Pi</Text>
-            </TouchableOpacity>
-          </View>
-          {gatewayFeedback && (
-            <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#34D399' }}>{gatewayFeedback}</Text>
-          )}
-        </View>
-      )}
 
       {farms.map((farm) => {
         const isEditing = editingFarmId === farm.id;
@@ -1012,28 +948,56 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
           borderRadius: 12,
           borderWidth: 1,
           borderColor: '#334155',
-          padding: 12,
-          gap: 8,
+          padding: 14,
+          gap: 10,
         }}
       >
-        <View style={styles.rowBetweenCenter}>
-          <View style={{ flex: 1 }}>
-            <Text style={{ fontSize: 10, fontWeight: '800', color: '#94A3B8', letterSpacing: 0.6 }}>
+        <View
+          style={{
+            flexDirection: 'row',
+            alignItems: 'flex-start',
+            justifyContent: 'space-between',
+            gap: 10,
+          }}
+        >
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text
+              style={{
+                fontSize: 10,
+                fontWeight: '800',
+                color: '#94A3B8',
+                letterSpacing: 0.6,
+              }}
+            >
               INTELLILINK GATEWAY EDGE BRIDGE
             </Text>
-            <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#F8FAFC', marginTop: 2 }}>
+            <Text
+              numberOfLines={2}
+              style={{ fontSize: 14, fontWeight: '800', color: '#F8FAFC', marginTop: 3 }}
+            >
               {facilityGw ? `${facilityGw.id} · ${facilityGw.name}` : 'No IntelliLink Paired Yet'}
             </Text>
-            <Text style={{ fontSize: 10.5, color: '#94A3B8', fontFamily: 'monospace', marginTop: 2 }}>
+            <Text
+              numberOfLines={2}
+              style={{
+                fontSize: 11,
+                color: '#CBD5E1',
+                fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+                marginTop: 3,
+              }}
+            >
               {facilityGw
                 ? `${facilityGw.lanUrl || `http://${facilityGw.ipAddress}:8080`}${facilityGw.wifiSsid ? ` · Wi-Fi ${facilityGw.wifiSsid}` : ''}`
-                : 'Pair sticker QR or run Cloud Discovery'}
+                : 'Pair by IP / QR or run Auto-Discover'}
             </Text>
           </View>
           <View
             style={[
               styles.pillBadge,
-              { backgroundColor: facilityGw?.status === 'ONLINE' ? '#064E3B' : '#334155' },
+              {
+                backgroundColor: facilityGw?.status === 'ONLINE' ? '#064E3B' : '#334155',
+                flexShrink: 0,
+              },
             ]}
           >
             <Text
@@ -1047,65 +1011,69 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
           </View>
         </View>
 
-        <View style={styles.actionPairRow}>
+        <View style={{ gap: 8 }}>
           <TouchableOpacity
             onPress={() => setShowGwScanner(true)}
             style={{
-              flex: 1,
-              minWidth: 110,
+              width: '100%',
               backgroundColor: '#15803D',
-              paddingVertical: 8,
-              paddingHorizontal: 10,
+              paddingVertical: 10,
+              paddingHorizontal: 12,
               borderRadius: 8,
               alignItems: 'center',
               justifyContent: 'center',
             }}
           >
-            <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '800' }}>
-              Pair Box QR
+            <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }} numberOfLines={1}>
+              Pair Box QR / Enter Pi IP
             </Text>
           </TouchableOpacity>
-          {onDiscoverGateways && (
-            <TouchableOpacity
-              onPress={handleDiscoverCloud}
-              style={{
-                flex: 1,
-                minWidth: 110,
-                backgroundColor: '#1E293B',
-                borderWidth: 1,
-                borderColor: '#475569',
-                paddingVertical: 8,
-                paddingHorizontal: 10,
-                borderRadius: 8,
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Text style={{ color: '#E2E8F0', fontSize: 11, fontWeight: '800' }}>
-                Auto-Discover IP
-              </Text>
-            </TouchableOpacity>
-          )}
-          {facilityGw && (
-            <TouchableOpacity
-              onPress={() => handleBusScan(facilityGw.id)}
-              style={{
-                flex: 1,
-                minWidth: 110,
-                backgroundColor: '#1E293B',
-                borderWidth: 1,
-                borderColor: '#475569',
-                paddingVertical: 8,
-                paddingHorizontal: 10,
-                borderRadius: 8,
-                alignItems: 'center',
-                justifyContent: 'center',
-              }}
-            >
-              <Text style={{ color: '#E2E8F0', fontSize: 11, fontWeight: '800' }}>
-                Scan Bus USB
-              </Text>
-            </TouchableOpacity>
+
+          {(onDiscoverGateways || facilityGw) && (
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {onDiscoverGateways && (
+                <TouchableOpacity
+                  onPress={handleDiscoverCloud}
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    backgroundColor: '#1E293B',
+                    borderWidth: 1,
+                    borderColor: '#475569',
+                    paddingVertical: 9,
+                    paddingHorizontal: 8,
+                    borderRadius: 8,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Text style={{ color: '#E2E8F0', fontSize: 11.5, fontWeight: '800' }} numberOfLines={1}>
+                    Auto-Discover IP
+                  </Text>
+                </TouchableOpacity>
+              )}
+              {facilityGw && (
+                <TouchableOpacity
+                  onPress={() => handleBusScan(facilityGw.id)}
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    backgroundColor: '#1E293B',
+                    borderWidth: 1,
+                    borderColor: '#475569',
+                    paddingVertical: 9,
+                    paddingHorizontal: 8,
+                    borderRadius: 8,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Text style={{ color: '#E2E8F0', fontSize: 11.5, fontWeight: '800' }} numberOfLines={1}>
+                    Scan Bus USB
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </View>
           )}
         </View>
         {gwNotice ? (

@@ -173,18 +173,24 @@ export function parseGatewayQrPayload(raw: string): ParsedQrGatewayPayload {
     };
   }
 
-  if (/^https?:\/\//i.test(trimmed)) {
+  const isDirectEndpoint =
+    /^https?:\/\//i.test(trimmed) ||
+    /^\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?$/.test(trimmed) ||
+    /^[A-Za-z0-9.-]+\.local(?::\d+)?$/i.test(trimmed) ||
+    /^[A-Za-z0-9.-]+:\d{2,5}$/.test(trimmed);
+
+  if (isDirectEndpoint) {
     const urlInfo = normalizeGatewayHostOrUrl(trimmed);
     if (!urlInfo.url || !urlInfo.host) {
-      return { ok: false, error: 'Invalid IntelliLink URL in QR payload.' };
+      return { ok: false, error: 'Invalid IntelliLink IP or URL payload.' };
     }
-    const derivedId = urlInfo.host.endsWith('.local')
+    const derivedId = urlInfo.host.toLowerCase().endsWith('.local')
       ? urlInfo.host.replace(/\.local$/i, '')
       : `IL-${urlInfo.host.replace(/[^A-Za-z0-9]+/g, '-').toUpperCase()}`;
     return {
       ok: true,
       gatewayId: derivedId,
-      mdnsHost: urlInfo.host.endsWith('.local') ? urlInfo.host : undefined,
+      mdnsHost: urlInfo.host.toLowerCase().endsWith('.local') ? urlInfo.host : undefined,
       lanUrl: urlInfo.url,
     };
   }
@@ -202,7 +208,7 @@ export function parseGatewayQrPayload(raw: string): ParsedQrGatewayPayload {
 
   return {
     ok: false,
-    error: 'Unrecognized IntelliLink QR. Expected AG-GW|id=...|mdns=...|lan=... or Gateway ID.',
+    error: 'Unrecognized input. Enter Pi IP (e.g. 10.60.23.236), AG-GW|id=..., or Gateway ID.',
   };
 }
 
