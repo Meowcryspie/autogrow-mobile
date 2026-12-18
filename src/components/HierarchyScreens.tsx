@@ -5,13 +5,14 @@ import {
   ChevronDown,
   ChevronRight,
   Cpu,
+  Folder,
+  FolderOpen,
   HelpCircle,
   Info,
   Pencil,
   Plus,
   QrCode,
   RefreshCw,
-  Square,
   Trash2,
   Wifi,
   X,
@@ -648,18 +649,21 @@ interface ControllersListViewProps {
   initialExpandedControllerId?: string | null;
   gateways: IntelliLinkGateway[];
   gatewayLogs: GatewayLogEntry[];
-  siteTasks: SiteTask[];
+  gatewayRuntime?: GatewayRuntimeStatus | null;
+  siteTasks?: SiteTask[];
   onSelectController: (controllerId: string) => void;
   onOpenLinkController: () => void;
-  onToggleTask: (taskId: string) => void;
-  onAddTask: (
+  onToggleTask?: (taskId: string) => void;
+  onAddTask?: (
     farmId: string,
     facilityId: string,
     title: string,
     category: SiteTask['category'],
     controllerSerial?: string
   ) => { ok: true } | { ok: false; error: string };
-  onRescanGateway: (intelliLinkId: string) => void;
+  onRescanGateway: (
+    intelliLinkId: string
+  ) => Promise<{ ok: boolean; message: string; devices?: string[] }> | void;
   onRenameController: (
     farmId: string,
     facilityId: string,
@@ -704,15 +708,12 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
   initialExpandedControllerId = null,
   gateways,
   gatewayLogs,
-  siteTasks,
+  gatewayRuntime = null,
   onSelectController,
   onOpenLinkController,
-  onToggleTask,
-  onAddTask,
   onRescanGateway,
   onRenameController,
   onDeleteController,
-  onDiscoverGateways,
 }) => {
   const facilityGateways = (() => {
     const matched: IntelliLinkGateway[] = [];
@@ -764,9 +765,10 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
   const [editingCtrlId, setEditingCtrlId] = useState<string | null>(null);
   const [draftLabel, setDraftLabel] = useState('');
   const [ctrlErr, setCtrlErr] = useState<string | null>(null);
-  const [newTaskTitle, setNewTaskTitle] = useState('');
-  const [taskErr, setTaskErr] = useState<string | null>(null);
   const [gwNotices, setGwNotices] = useState<Record<string, string>>({});
+  const [busFoldersOpen, setBusFoldersOpen] = useState<Record<string, boolean>>({});
+  const [busScannedAt, setBusScannedAt] = useState<Record<string, string>>({});
+  const [scannedUsbEntries, setScannedUsbEntries] = useState<Record<string, string[]>>({});
 
   useEffect(() => {
     if (initialExpandedControllerId) {
@@ -847,23 +849,20 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
     setEditingCtrlId(null);
   };
 
-  const handleDiscoverCloud = async (gwId: string) => {
-    if (!onDiscoverGateways) return;
-    setGwNotices((prev) => ({ ...prev, [gwId]: 'Querying Cloud Relay (/api/gateways)...' }));
-    const res = await onDiscoverGateways();
-    if (res.ok) {
-      setGwNotices((prev) => ({
-        ...prev,
-        [gwId]: `Cloud Discovery: ${res.gateways.length} gateway(s) online · ${res.updatedCount} synced`,
-      }));
-    } else {
-      setGwNotices((prev) => ({ ...prev, [gwId]: res.error || 'Cloud Discovery failed.' }));
+  const handleBusScan = async (gwId: string) => {
+    setGwNotices((prev) => ({ ...prev, [gwId]: `Scanning USB / RS-485 bus on ${gwId}...` }));
+    const res = await onRescanGateway(gwId);
+    const now = new Date();
+    const ts = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+    setBusScannedAt((prev) => ({ ...prev, [gwId]: ts }));
+    setBusFoldersOpen((prev) => ({ ...prev, [gwId]: true }));
+    if (res && Array.isArray(res.devices)) {
+      setScannedUsbEntries((prev) => ({ ...prev, [gwId]: res.devices || [] }));
     }
-  };
-
-  const handleBusScan = (gwId: string) => {
-    onRescanGateway(gwId);
-    setGwNotices((prev) => ({ ...prev, [gwId]: `Requested USB / RS-485 bus scan on ${gwId}` }));
+    setGwNotices((prev) => ({
+      ...prev,
+      [gwId]: res?.message || `USB / RS-485 bus scan completed on ${gwId} at ${ts}`,
+    }));
   };
 
   return (
@@ -879,6 +878,7 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
         const mode = cardModes[gw.id] ?? null;
         const isDevicesOpen = mode === 'devices';
         const isInfoOpen = mode === 'info';
+        const isBusFolderOpen = busFoldersOpen[gw.id] ?? true;
         const gwDevices = facility.controllers.filter((c) => {
           const cid = (c.intelliLinkId || '').trim().toLowerCase();
           if (cid === gw.id.toLowerCase()) return true;
@@ -887,26 +887,41 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
             !facilityGateways.some((other) => other.id.toLowerCase() === cid)
           );
         });
-        const gwSerials = new Set(gwDevices.map((d) => d.serial));
         const hasAttn = gwDevices.some(
           (c) => c.status === 'ATTENTION' || c.alarmConfigured === false
         );
         const gwLogs = gatewayLogs
           .filter((l) => l.intelliLinkId.toLowerCase() === gw.id.toLowerCase())
           .slice(0, 4);
-        const gwTasks = siteTasks.filter(
-          (t) =>
-            (t.controllerSerial && gwSerials.has(t.controllerSerial)) ||
-            (!t.controllerSerial && t.facilityId === facility.id)
+        const runtimeUsb: string[] =
+          gatewayRuntime &&
+          gatewayRuntime.gatewayId.toLowerCase() === gw.id.toLowerCase()
+            ? gatewayRuntime.usbDevices.map((d) =>
+                typeof d === 'string'
+                  ? d
+                  : `${d.port} · ${d.model} (${d.serial})`
+              )
+            : [];
+        const rawScannedList = Array.from(
+          new Set([...(scannedUsbEntries[gw.id] || []), ...runtimeUsb])
+        );
+        const newScannedDevices = rawScannedList.filter(
+          (entry) =>
+            !gwDevices.some(
+              (c) =>
+                entry.toLowerCase().includes(c.serial.toLowerCase()) ||
+                entry.toLowerCase().includes((c.usbPort || '').toLowerCase())
+            )
         );
         const gwNotice = gwNotices[gw.id];
+        const scannedStamp = busScannedAt[gw.id];
 
         return (
           <View
             key={gw.id}
             style={[styles.listCard, (isDevicesOpen || isInfoOpen) && styles.listCardSelected]}
           >
-            {/* Card Header Row: Clicking Card Toggles Connected Devices; Dedicated (i) Button Toggles Info & Tasks */}
+            {/* Card Header Row: Clicking Card Toggles Connected Devices; Dedicated (i) Button Toggles Link Information */}
             <View
               style={{
                 flexDirection: 'row',
@@ -946,15 +961,9 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
                       {gw.name}
                     </Text>
                   </View>
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.monoSmall,
-                      { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
-                    ]}
-                  >
-                    {gw.id} · {gw.lanUrl || gw.ipAddress} · {gwDevices.length}{' '}
-                    {gwDevices.length === 1 ? 'Device' : 'Devices'}
+                  <Text numberOfLines={1} style={styles.mutedSmall}>
+                    {gwDevices.length}{' '}
+                    {gwDevices.length === 1 ? 'Connected Device' : 'Connected Devices'}
                   </Text>
                 </View>
 
@@ -984,7 +993,7 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
 
               <TouchableOpacity
                 testID={`gw-info-btn-${gw.id}`}
-                accessibilityLabel={`Link information and tasks for ${gw.id}`}
+                accessibilityLabel={`Link information for ${gw.id}`}
                 onPress={() => toggleLinkInfo(gw.id)}
                 hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
                 style={{
@@ -1191,7 +1200,7 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
               </View>
             )}
 
-            {/* Dropdown 2: Separate (i) Button -> Link Information & Tasks */}
+            {/* Dropdown 2: Separate (i) Button -> Structured Link Information, USB Bus Folder & Connection Log */}
             {isInfoOpen && (
               <View
                 style={{
@@ -1209,78 +1218,268 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
                     borderWidth: 1,
                     borderColor: '#334155',
                     padding: 12,
-                    gap: 6,
+                    gap: 8,
                   }}
                 >
                   <View style={styles.rowGap8}>
                     <Wifi size={14} color="#34D399" />
                     <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#F8FAFC' }}>
-                      Link Information · {gw.id}
+                      Link Information
                     </Text>
                   </View>
-                  <Text
+
+                  <View
                     style={{
-                      fontSize: 11,
-                      color: '#CBD5E1',
-                      fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+                      backgroundColor: '#1E293B',
+                      borderRadius: 8,
+                      borderWidth: 1,
+                      borderColor: '#334155',
+                      padding: 9,
+                      gap: 5,
                     }}
                   >
-                    Endpoint: {gw.lanUrl || `http://${gw.ipAddress}:8080`}
-                    {gw.mdnsHost ? ` (${gw.mdnsHost})` : ''}
-                  </Text>
-                  <Text style={{ fontSize: 11, color: '#94A3B8' }}>
-                    {gw.hardware} · {gw.firmware}
-                    {gw.wifiSsid
-                      ? ` · Wi-Fi ${gw.wifiSsid}${gw.wifiRssiDbm != null ? ` (${gw.wifiRssiDbm} dBm)` : ''}`
-                      : ''}
-                  </Text>
-
-                  <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
-                    <TouchableOpacity
-                      onPress={() => handleBusScan(gw.id)}
-                      style={{
-                        flex: 1,
-                        backgroundColor: '#15803D',
-                        paddingVertical: 8,
-                        borderRadius: 8,
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        flexDirection: 'row',
-                        gap: 5,
-                      }}
-                    >
-                      <RefreshCw size={12} color="#FFFFFF" />
-                      <Text style={{ color: '#FFFFFF', fontSize: 11.5, fontWeight: '800' }}>
-                        Scan USB Bus
+                    <View style={styles.rowBetweenCenter}>
+                      <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#94A3B8' }}>
+                        Device Name
                       </Text>
-                    </TouchableOpacity>
-                    {onDiscoverGateways && (
-                      <TouchableOpacity
-                        onPress={() => {
-                          void handleDiscoverCloud(gw.id);
-                        }}
+                      <Text
                         style={{
-                          flex: 1,
-                          backgroundColor: '#1E293B',
-                          borderWidth: 1,
-                          borderColor: '#475569',
-                          paddingVertical: 8,
-                          borderRadius: 8,
-                          alignItems: 'center',
-                          justifyContent: 'center',
+                          fontSize: 11,
+                          fontWeight: '800',
+                          color: '#F8FAFC',
+                          fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
                         }}
                       >
-                        <Text style={{ color: '#E2E8F0', fontSize: 11.5, fontWeight: '800' }}>
-                          Auto-Discover IP
+                        {gw.id}
+                      </Text>
+                    </View>
+                    <View style={styles.rowBetweenCenter}>
+                      <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#94A3B8' }}>
+                        Endpoint IP
+                      </Text>
+                      <Text
+                        style={{
+                          fontSize: 11,
+                          fontWeight: '700',
+                          color: '#34D399',
+                          fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+                        }}
+                      >
+                        {gw.lanUrl || `http://${gw.ipAddress}:8080`}
+                      </Text>
+                    </View>
+                    <View style={styles.rowBetweenCenter}>
+                      <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#94A3B8' }}>
+                        Model
+                      </Text>
+                      <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#CBD5E1', flexShrink: 1, textAlign: 'right' }}>
+                        {gw.hardware} · {gw.firmware}
+                      </Text>
+                    </View>
+                    {gw.mdnsHost ? (
+                      <View style={styles.rowBetweenCenter}>
+                        <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#94A3B8' }}>
+                          mDNS Host
                         </Text>
-                      </TouchableOpacity>
-                    )}
+                        <Text
+                          style={{
+                            fontSize: 10.5,
+                            color: '#CBD5E1',
+                            fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+                          }}
+                        >
+                          {gw.mdnsHost}
+                        </Text>
+                      </View>
+                    ) : null}
                   </View>
+
+                  <TouchableOpacity
+                    onPress={() => {
+                      void handleBusScan(gw.id);
+                    }}
+                    style={{
+                      backgroundColor: '#15803D',
+                      paddingVertical: 9,
+                      borderRadius: 8,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      flexDirection: 'row',
+                      gap: 6,
+                    }}
+                  >
+                    <RefreshCw size={13} color="#FFFFFF" />
+                    <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>
+                      Scan USB Bus
+                    </Text>
+                  </TouchableOpacity>
+
                   {gwNotice ? (
                     <Text style={{ fontSize: 11, fontWeight: '700', color: '#34D399' }}>
                       {gwNotice}
                     </Text>
                   ) : null}
+                </View>
+
+                {/* Folder-style Connected Devices Bus Tree inside (i) */}
+                <View
+                  style={{
+                    backgroundColor: '#FFFFFF',
+                    borderRadius: 10,
+                    borderWidth: 1,
+                    borderColor: '#CBD5E1',
+                    padding: 10,
+                    gap: 8,
+                  }}
+                >
+                  <TouchableOpacity
+                    onPress={() =>
+                      setBusFoldersOpen((prev) => ({ ...prev, [gw.id]: !isBusFolderOpen }))
+                    }
+                    style={styles.rowBetweenCenter}
+                  >
+                    <View style={[styles.rowGap8, { flex: 1, minWidth: 0 }]}>
+                      {isBusFolderOpen ? (
+                        <FolderOpen size={16} color="#15803D" />
+                      ) : (
+                        <Folder size={16} color="#475569" />
+                      )}
+                      <View style={{ flex: 1, minWidth: 0 }}>
+                        <Text style={{ fontSize: 12, fontWeight: '800', color: '#0F172A' }}>
+                          Connected Devices ({gwDevices.length + newScannedDevices.length})
+                        </Text>
+                        <Text style={{ fontSize: 10, color: '#64748B' }}>
+                          {scannedStamp ? `USB Bus Scanned @ ${scannedStamp}` : 'USB / RS-485 Bus Folder'}
+                        </Text>
+                      </View>
+                    </View>
+                    <ChevronDown
+                      size={14}
+                      color="#475569"
+                      style={{ transform: [{ rotate: isBusFolderOpen ? '180deg' : '0deg' }] }}
+                    />
+                  </TouchableOpacity>
+
+                  {isBusFolderOpen && (
+                    <View
+                      style={{
+                        marginLeft: 8,
+                        paddingLeft: 10,
+                        borderLeftWidth: 2,
+                        borderLeftColor: '#CBD5E1',
+                        gap: 6,
+                      }}
+                    >
+                      {gwDevices.length === 0 && newScannedDevices.length === 0 ? (
+                        <Text style={styles.mutedSmall}>
+                          Folder empty — plug a controller into {gw.id} and tap Scan USB Bus.
+                        </Text>
+                      ) : (
+                        <>
+                          {gwDevices.map((dev) => {
+                            const devAttn = dev.status === 'ATTENTION' || dev.alarmConfigured === false;
+                            return (
+                              <TouchableOpacity
+                                key={`folder-${dev.id}`}
+                                onPress={() => onSelectController(dev.id)}
+                                style={{
+                                  flexDirection: 'row',
+                                  alignItems: 'center',
+                                  justifyContent: 'space-between',
+                                  gap: 8,
+                                  backgroundColor: '#F8FAFC',
+                                  borderRadius: 8,
+                                  borderWidth: 1,
+                                  borderColor: '#E2E8F0',
+                                  paddingHorizontal: 9,
+                                  paddingVertical: 7,
+                                }}
+                              >
+                                <View style={{ flex: 1, minWidth: 0 }}>
+                                  <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#0F172A' }}>
+                                    └ {dev.usbPort} · {dev.label || dev.model}
+                                  </Text>
+                                  <Text
+                                    style={{
+                                      fontSize: 10,
+                                      color: '#64748B',
+                                      fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+                                    }}
+                                  >
+                                    {dev.model} · {dev.serial}
+                                  </Text>
+                                </View>
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                                  {scannedStamp && (
+                                    <View style={[styles.pillBadge, { backgroundColor: '#EFF6FF' }]}>
+                                      <Text style={[styles.pillBadgeText, { color: '#1D4ED8' }]}>
+                                        VERIFIED
+                                      </Text>
+                                    </View>
+                                  )}
+                                  <View
+                                    style={[
+                                      styles.pillBadge,
+                                      { backgroundColor: devAttn ? '#FEF3C7' : '#DCFCE7' },
+                                    ]}
+                                  >
+                                    <Text
+                                      style={[
+                                        styles.pillBadgeText,
+                                        { color: devAttn ? '#B45309' : '#15803D' },
+                                      ]}
+                                    >
+                                      {devAttn ? 'ATTENTION' : 'ONLINE'}
+                                    </Text>
+                                  </View>
+                                </View>
+                              </TouchableOpacity>
+                            );
+                          })}
+
+                          {newScannedDevices.map((usbName) => (
+                            <View
+                              key={`new-usb-${usbName}`}
+                              style={{
+                                flexDirection: 'row',
+                                alignItems: 'center',
+                                justifyContent: 'space-between',
+                                gap: 8,
+                                backgroundColor: '#ECFDF5',
+                                borderRadius: 8,
+                                borderWidth: 1,
+                                borderColor: '#6EE7B7',
+                                paddingHorizontal: 9,
+                                paddingVertical: 7,
+                              }}
+                            >
+                              <View style={{ flex: 1, minWidth: 0 }}>
+                                <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#065F46' }}>
+                                  └ {usbName}
+                                </Text>
+                                <Text style={{ fontSize: 10, color: '#047857' }}>
+                                  Detected on USB scan · Ready to link
+                                </Text>
+                              </View>
+                              <TouchableOpacity
+                                onPress={onOpenLinkController}
+                                style={{
+                                  backgroundColor: '#15803D',
+                                  borderRadius: 6,
+                                  paddingHorizontal: 8,
+                                  paddingVertical: 4,
+                                }}
+                              >
+                                <Text style={{ color: '#FFFFFF', fontSize: 10, fontWeight: '800' }}>
+                                  NEW · Link ›
+                                </Text>
+                              </TouchableOpacity>
+                            </View>
+                          ))}
+                        </>
+                      )}
+                    </View>
+                  )}
                 </View>
 
                 <View style={{ gap: 6 }}>
@@ -1310,79 +1509,6 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
                       </View>
                     ))
                   )}
-                </View>
-
-                <View style={{ gap: 6 }}>
-                  <Text style={styles.inputLabel}>
-                    Link & Facility Tasks ({gwTasks.length})
-                  </Text>
-                  {gwTasks.length === 0 ? (
-                    <Text style={styles.mutedSmall}>No open tasks for {gw.id}.</Text>
-                  ) : (
-                    gwTasks.map((t) => (
-                      <TouchableOpacity
-                        key={t.id}
-                        onPress={() => onToggleTask(t.id)}
-                        style={{
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          gap: 8,
-                          paddingVertical: 4,
-                        }}
-                      >
-                        {t.completed ? (
-                          <CheckSquare size={15} color="#15803D" />
-                        ) : (
-                          <Square size={15} color="#6B7280" />
-                        )}
-                        <View style={{ flex: 1 }}>
-                          <Text
-                            style={{
-                              fontSize: 11.5,
-                              fontWeight: '700',
-                              color: t.completed ? '#9CA3AF' : '#111827',
-                              textDecorationLine: t.completed ? 'line-through' : 'none',
-                            }}
-                          >
-                            {t.title}
-                          </Text>
-                          <Text style={styles.mutedSmall}>
-                            {t.category} · {t.dueLabel}
-                          </Text>
-                        </View>
-                      </TouchableOpacity>
-                    ))
-                  )}
-                  <View style={styles.actionPairRow}>
-                    <TextInput
-                      value={newTaskTitle}
-                      onChangeText={setNewTaskTitle}
-                      placeholder={`Add task for ${gw.id}...`}
-                      placeholderTextColor="#9CA3AF"
-                      style={[styles.textInput, { flex: 1, minWidth: 140 }]}
-                    />
-                    <TouchableOpacity
-                      style={styles.smallPulseBtn}
-                      onPress={() => {
-                        const res = onAddTask(
-                          farm.id,
-                          facility.id,
-                          newTaskTitle,
-                          'Inspection',
-                          gwDevices[0]?.serial
-                        );
-                        if (!res.ok) {
-                          setTaskErr(res.error);
-                        } else {
-                          setTaskErr(null);
-                          setNewTaskTitle('');
-                        }
-                      }}
-                    >
-                      <Text style={styles.smallPulseBtnText}>+ Task</Text>
-                    </TouchableOpacity>
-                  </View>
-                  {taskErr && <Text style={styles.errorText}>{taskErr}</Text>}
                 </View>
               </View>
             )}

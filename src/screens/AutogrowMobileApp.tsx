@@ -193,8 +193,12 @@ export const AutogrowMobileApp: React.FC = () => {
   dockPosRef.current = dockPos;
   const dragStartDockRef = useRef(dockPos);
   const dockTouchActiveRef = useRef<boolean>(false);
+  const ctrlTabTouchActiveRef = useRef<boolean>(false);
   const suppressDockPressRef = useRef<boolean>(false);
   const suppressDockTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [ctrlDetailTab, setCtrlDetailTab] = useState<'sensors' | 'controls'>('sensors');
+  const ctrlDetailTabRef = useRef<'sensors' | 'controls'>('sensors');
+  ctrlDetailTabRef.current = ctrlDetailTab;
   const isDeepRef = useRef<boolean>(isDeepScreen);
   isDeepRef.current = isDeepScreen;
 
@@ -238,6 +242,7 @@ export const AutogrowMobileApp: React.FC = () => {
     setTargetEC(clampTargetEc(setpoint.target_ec || 1.8));
     setShowControllerConfig(openConfigOnEntryRef.current);
     openConfigOnEntryRef.current = false;
+    setCtrlDetailTab('sensors');
   }, [setpoint.target_ec, selectedFacility.id, selectedController.id]);
 
   const [pendingPulse, setPendingPulse] = useState<{
@@ -269,16 +274,25 @@ export const AutogrowMobileApp: React.FC = () => {
     PanResponder.create({
       onStartShouldSetPanResponderCapture: () => {
         dockTouchActiveRef.current = false;
+        ctrlTabTouchActiveRef.current = false;
         return false;
       },
       onMoveShouldSetPanResponder: (_, g) =>
         isDeepRef.current &&
         !dockTouchActiveRef.current &&
+        !ctrlTabTouchActiveRef.current &&
         !pendingPulseRef.current &&
         Math.abs(g.dx) > 26 &&
         Math.abs(g.dx) > Math.abs(g.dy) * 2.2,
       onPanResponderRelease: (_, g) => {
-        if (!isDeepRef.current || dockTouchActiveRef.current || pendingPulseRef.current) return;
+        if (
+          !isDeepRef.current ||
+          dockTouchActiveRef.current ||
+          ctrlTabTouchActiveRef.current ||
+          pendingPulseRef.current
+        ) {
+          return;
+        }
         const swipedRight = g.dx > 64 && Math.abs(g.dy) < 42;
         const pulledInFromRightEdge =
           g.x0 >= containerWidthRef.current - 56 &&
@@ -287,6 +301,37 @@ export const AutogrowMobileApp: React.FC = () => {
         if (swipedRight || pulledInFromRightEdge) {
           goBackRef.current();
         }
+      },
+    })
+  ).current;
+
+  const ctrlTabSwipeResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponderCapture: () => {
+        ctrlTabTouchActiveRef.current = true;
+        return false;
+      },
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponderCapture: (_, g) =>
+        Math.abs(g.dx) > 18 && Math.abs(g.dx) > Math.abs(g.dy) * 1.4,
+      onMoveShouldSetPanResponder: (_, g) =>
+        Math.abs(g.dx) > 18 && Math.abs(g.dx) > Math.abs(g.dy) * 1.4,
+      onPanResponderTerminationRequest: () => false,
+      onShouldBlockNativeResponder: () => true,
+      onPanResponderRelease: (_, g) => {
+        ctrlTabTouchActiveRef.current = false;
+        if (g.dx < -34) {
+          setCtrlDetailTab('controls');
+        } else if (g.dx > 34) {
+          if (ctrlDetailTabRef.current === 'controls') {
+            setCtrlDetailTab('sensors');
+          } else if (g.dx > 72) {
+            goBackRef.current();
+          }
+        }
+      },
+      onPanResponderTerminate: () => {
+        ctrlTabTouchActiveRef.current = false;
       },
     })
   ).current;
@@ -602,7 +647,7 @@ export const AutogrowMobileApp: React.FC = () => {
             />
           )}
 
-          {/* ================= DEVICE LINK (INTELLILINKS -> CONNECTED DEVICES, INFO & TASKS) ================= */}
+          {/* ================= DEVICE LINK (INTELLILINKS -> CONNECTED DEVICES & LINK INFO) ================= */}
           {activeScreen === 'controllers' && (
             <ControllersListView
               farm={selectedFarm}
@@ -610,14 +655,13 @@ export const AutogrowMobileApp: React.FC = () => {
               initialExpandedControllerId={expandedCtrlOnEntry}
               gateways={gateways}
               gatewayLogs={gatewayLogs}
-              siteTasks={siteTasks}
+              gatewayRuntime={gatewayRuntime}
               onSelectController={(controllerId) => {
                 selectController(controllerId);
+                setCtrlDetailTab('sensors');
                 navigateTo('controller_detail');
               }}
               onOpenLinkController={() => navigateTo('link_controller')}
-              onToggleTask={toggleSiteTask}
-              onAddTask={addSiteTask}
               onRescanGateway={rescanGateway}
               onRenameController={renameController}
               onDeleteController={deleteController}
@@ -1109,7 +1153,112 @@ export const AutogrowMobileApp: React.FC = () => {
                 </View>
               )}
 
-              {/* ==================== ABOVE: CONTROLLER & DOSING CONTROLS ==================== */}
+              {/* ==================== SWIPEABLE TABS BELOW STAT CARD (SENSORS FIRST <-> CONTROLS) ==================== */}
+              <View
+                testID="ctrl-swipe-tabbar"
+                style={{
+                  backgroundColor: '#FFFFFF',
+                  borderRadius: 12,
+                  borderWidth: 1,
+                  borderColor: '#CBD5E1',
+                  padding: 4,
+                  gap: 4,
+                }}
+              >
+                <View style={{ flexDirection: 'row', gap: 4 }}>
+                  <TouchableOpacity
+                    testID="ctrl-tab-sensors"
+                    onPress={() => setCtrlDetailTab('sensors')}
+                    style={{
+                      flex: 1,
+                      paddingVertical: 9,
+                      paddingHorizontal: 8,
+                      borderRadius: 8,
+                      backgroundColor: ctrlDetailTab === 'sensors' ? '#0F172A' : '#F8FAFC',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      borderBottomWidth: 2,
+                      borderBottomColor: ctrlDetailTab === 'sensors' ? '#34D399' : 'transparent',
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '800',
+                        color: ctrlDetailTab === 'sensors' ? '#FFFFFF' : '#475569',
+                      }}
+                    >
+                      Sensor Readings ({isWaitingForUsb ? '0' : selectedController.sensors.length})
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    testID="ctrl-tab-controls"
+                    onPress={() => setCtrlDetailTab('controls')}
+                    style={{
+                      flex: 1,
+                      paddingVertical: 9,
+                      paddingHorizontal: 8,
+                      borderRadius: 8,
+                      backgroundColor: ctrlDetailTab === 'controls' ? '#0F172A' : '#F8FAFC',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      borderBottomWidth: 2,
+                      borderBottomColor: ctrlDetailTab === 'controls' ? '#34D399' : 'transparent',
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '800',
+                        color: ctrlDetailTab === 'controls' ? '#FFFFFF' : '#475569',
+                      }}
+                    >
+                      Controls & Dosing
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+                <View
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                    paddingBottom: 2,
+                  }}
+                >
+                  <View
+                    style={{
+                      width: ctrlDetailTab === 'sensors' ? 16 : 6,
+                      height: 4,
+                      borderRadius: 2,
+                      backgroundColor: ctrlDetailTab === 'sensors' ? '#15803D' : '#CBD5E1',
+                    }}
+                  />
+                  <Text style={{ fontSize: 10, fontWeight: '700', color: '#64748B' }}>
+                    ← Swipe left / right →
+                  </Text>
+                  <View
+                    style={{
+                      width: ctrlDetailTab === 'controls' ? 16 : 6,
+                      height: 4,
+                      borderRadius: 2,
+                      backgroundColor: ctrlDetailTab === 'controls' ? '#15803D' : '#CBD5E1',
+                    }}
+                  />
+                </View>
+              </View>
+
+              <View
+                testID="ctrl-swipe-pane"
+                {...ctrlTabSwipeResponder.panHandlers}
+                style={[
+                  { gap: 14 },
+                  Platform.OS === 'web' ? ({ touchAction: 'pan-y', userSelect: 'none' } as any) : null,
+                ]}
+              >
+                {ctrlDetailTab === 'controls' && (
+                  <>
+              {/* ==================== CONTROLLER & DOSING CONTROLS ==================== */}
               <View>
                 <View style={styles.rowBetweenCenter}>
                   <Text style={[styles.sectionHeading, { flex: 1, minWidth: 160 }]}>Controller & Dosing Controls</Text>
@@ -1272,9 +1421,13 @@ export const AutogrowMobileApp: React.FC = () => {
               <Text style={{ textAlign: 'center', fontSize: 11, color: '#6B7280' }}>
                 Last command: {lastDoseMsg}
               </Text>
+                  </>
+                )}
 
-              {/* ==================== BELOW: LIVE SENSOR READINGS FROM INTELLILINK ==================== */}
-              <View style={{ marginTop: 6 }}>
+                {ctrlDetailTab === 'sensors' && (
+                  <>
+              {/* ==================== LIVE SENSOR READINGS FROM INTELLILINK ==================== */}
+              <View>
                 <Text style={styles.sectionHeading}>
                   Sensor Readings ({isWaitingForUsb ? '0 USB' : selectedController.sensors.length})
                 </Text>
@@ -1437,6 +1590,9 @@ export const AutogrowMobileApp: React.FC = () => {
                   </View>
                 );
               })}
+                  </>
+                )}
+              </View>
             </View>
           )}
 

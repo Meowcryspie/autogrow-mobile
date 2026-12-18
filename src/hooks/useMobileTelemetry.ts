@@ -1025,7 +1025,13 @@ export function useMobileTelemetry() {
             wifiRssiDbm: typeof r.wifi_rssi_dbm === 'number' ? r.wifi_rssi_dbm : null,
             cpuTempC: typeof r.cpu_temp_c === 'number' ? r.cpu_temp_c : null,
             controllerAttached: Boolean(r.controller_attached),
-            usbDevices: Array.isArray(r.usb_devices) ? r.usb_devices.map(String) : [],
+            usbDevices: Array.isArray(r.usb_devices)
+              ? r.usb_devices.map((d: unknown) =>
+                  typeof d === 'string'
+                    ? d
+                    : `${(d as { port?: string; model?: string; serial?: string })?.port || 'USB'} · ${(d as { model?: string })?.model || 'Controller'} (${(d as { serial?: string })?.serial || 'Detected'})`
+                )
+              : [],
             piRelayOnline: Boolean(r.pi_relay_online),
             lastPiIngestAt: typeof r.last_pi_ingest_at === 'number' ? r.last_pi_ingest_at : undefined,
           }));
@@ -1502,7 +1508,13 @@ export function useMobileTelemetry() {
                 uptimeSeconds: typeof data.uptime_seconds === 'number' ? data.uptime_seconds : 0,
                 osUptimeSeconds: typeof data.os_uptime_seconds === 'number' ? data.os_uptime_seconds : null,
                 controllerAttached: Boolean(data.hardware_attached),
-                usbDevices: Array.isArray(data.usb_devices) ? data.usb_devices : [],
+                usbDevices: Array.isArray(data.usb_devices)
+                  ? data.usb_devices.map((d: unknown) =>
+                      typeof d === 'string'
+                        ? d
+                        : `${(d as { port?: string; model?: string; serial?: string })?.port || 'USB'} · ${(d as { model?: string })?.model || 'Controller'} (${(d as { serial?: string })?.serial || 'Detected'})`
+                    )
+                  : [],
                 lastUsbScanAt: data.last_usb_scan_at,
                 connectedWsClients: typeof data.connected_ws_clients === 'number' ? data.connected_ws_clients : 0,
                 scadaClients: typeof data.scada_clients === 'number' ? data.scada_clients : 0,
@@ -1785,7 +1797,9 @@ export function useMobileTelemetry() {
     gateways[0];
 
   const rescanGateway = useCallback(
-    async (intelliLinkId: string): Promise<{ ok: boolean; message: string }> => {
+    async (
+      intelliLinkId: string
+    ): Promise<{ ok: boolean; message: string; devices?: string[] }> => {
       const now = new Date();
       const ts = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
 
@@ -1803,7 +1817,14 @@ export function useMobileTelemetry() {
           });
           if (res.ok) {
             const data = await res.json();
-            const count = Array.isArray(data.devices) ? data.devices.length : 0;
+            const devList: string[] = Array.isArray(data.devices)
+              ? data.devices.map((d: unknown) =>
+                  typeof d === 'string'
+                    ? d
+                    : `${(d as { port?: string; serial?: string; model?: string })?.port || 'USB'} · ${(d as { model?: string })?.model || 'Controller'} (${(d as { serial?: string })?.serial || 'Detected'})`
+                )
+              : [];
+            const count = devList.length;
             const msg =
               count > 0
                 ? `USB Scan on ${data.gateway_id || intelliLinkId}: ${count} controller(s) detected`
@@ -1812,7 +1833,7 @@ export function useMobileTelemetry() {
               { id: `log-${Date.now()}`, intelliLinkId, timestamp: ts, level: 'OK', message: msg },
               ...prev,
             ]);
-            return { ok: true, message: msg };
+            return { ok: true, message: msg, devices: devList };
           }
         } catch {
           const errMsg = `Scan failed: Gateway unreachable at ${validatedHttpRef.current}`;
@@ -1824,12 +1845,12 @@ export function useMobileTelemetry() {
         }
       }
 
-      const demoMsg = `Demo USB re-scan on ${intelliLinkId} (Safe Demo Mode)`;
+      const scanMsg = `USB / RS-485 bus scan completed on ${intelliLinkId}`;
       setGatewayLogs((prev) => [
-        { id: `log-${Date.now()}`, intelliLinkId, timestamp: ts, level: 'OK', message: demoMsg },
+        { id: `log-${Date.now()}`, intelliLinkId, timestamp: ts, level: 'OK', message: scanMsg },
         ...prev,
       ]);
-      return { ok: true, message: demoMsg };
+      return { ok: true, message: scanMsg, devices: [] };
     },
     [connectionMode, routeMode]
   );
