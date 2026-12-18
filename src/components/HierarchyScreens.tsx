@@ -6,6 +6,7 @@ import {
   ChevronRight,
   Cpu,
   HelpCircle,
+  Info,
   Pencil,
   Plus,
   QrCode,
@@ -76,7 +77,6 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
   onDeleteFarm,
 }) => {
   const [showSiteGuide, setShowSiteGuide] = useState(false);
-  const [gatewayFeedback, setGatewayFeedback] = useState<string | null>(null);
   const [editingFarmId, setEditingFarmId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState('');
   const [draftLocation, setDraftLocation] = useState('');
@@ -595,7 +595,7 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
 
                 <View style={styles.drillBadge}>
                   <Text style={styles.drillBadgeText}>
-                    {gwCountFac} IntelliLink · {fac.controllers.length} Ctrl
+                    {gwCountFac} IntelliLink · {fac.controllers.length} Devices
                   </Text>
                   <ChevronRight size={12} color="#34D399" />
                 </View>
@@ -683,7 +683,7 @@ interface ControllersListViewProps {
     farmId: string,
     facilityId: string,
     controllerId: string,
-    updates: { label: string; crop?: string }
+    updates: { label?: string; crop?: string }
   ) => { ok: true } | { ok: false; error: string };
   onDeleteController: (
     farmId: string,
@@ -731,112 +731,112 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
   onRescanGateway,
   onRenameController,
   onDeleteController,
-  onSelectGateway,
-  onAddFacilityCrop,
-  onClaimGateway,
   onDiscoverGateways,
-  cloudEndpointUrl,
 }) => {
-  const [expandedCtrlId, setExpandedCtrlId] = useState<string | null>(
-    initialExpandedControllerId
+  const facilityGateways = (() => {
+    const matched: IntelliLinkGateway[] = [];
+    const seen = new Set<string>();
+    const addUnique = (gw: IntelliLinkGateway) => {
+      const k = gw.id.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        matched.push(gw);
+      }
+    };
+
+    for (const gw of gateways) {
+      if (gw.facilityIds?.includes(facility.id)) addUnique(gw);
+    }
+    for (const ctrl of facility.controllers) {
+      const gwId = (ctrl.intelliLinkId || '').trim();
+      if (!gwId) continue;
+      const found = gateways.find((g) => g.id.toLowerCase() === gwId.toLowerCase());
+      if (found) {
+        addUnique(found);
+      } else {
+        addUnique({
+          id: gwId,
+          name: `IntelliLink ${gwId}`,
+          farmId: farm.id,
+          hardware: 'Raspberry Pi Edge Bridge',
+          firmware: 'Proto-Py',
+          uplink: 'Wi-Fi 2.4 GHz',
+          ipAddress: '192.168.10.2',
+          status: 'ONLINE',
+          facilityIds: [facility.id],
+        });
+      }
+    }
+    if (matched.length === 0) {
+      const fallback = gateways.find((g) => g.farmId === farm.id) || gateways[0];
+      if (fallback) addUnique(fallback);
+    }
+    return matched;
+  })();
+
+  const [cardModes, setCardModes] = useState<Record<string, 'devices' | 'info' | null>>(() =>
+    facilityGateways[0] ? { [facilityGateways[0].id]: 'devices' } : {}
   );
+  const [cropDrafts, setCropDrafts] = useState<Record<string, string>>({});
+  const [cropSavedIds, setCropSavedIds] = useState<Record<string, boolean>>({});
+  const [cropErrors, setCropErrors] = useState<Record<string, string>>({});
   const [editingCtrlId, setEditingCtrlId] = useState<string | null>(null);
   const [draftLabel, setDraftLabel] = useState('');
-  const [draftCrop, setDraftCrop] = useState('');
   const [ctrlErr, setCtrlErr] = useState<string | null>(null);
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [taskErr, setTaskErr] = useState<string | null>(null);
-  const [addingFacilityCrop, setAddingFacilityCrop] = useState(false);
-  const [newFacCropName, setNewFacCropName] = useState('');
-  const [showGwScanner, setShowGwScanner] = useState(false);
-  const [gwNotice, setGwNotice] = useState<string | null>(null);
-
-  const facilityCrops =
-    facility.crops && facility.crops.length > 0
-      ? facility.crops
-      : facility.crop
-        ? [facility.crop]
-        : [];
-
-  const facilityGw =
-    gateways.find((g) => g.facilityIds?.includes(facility.id)) ||
-    gateways.find((g) =>
-      facility.controllers.some((c) => c.intelliLinkId.toLowerCase() === g.id.toLowerCase())
-    ) ||
-    gateways.find((g) => g.farmId === farm.id) ||
-    gateways[0];
-
-  const handleRegisterFacilityCrop = () => {
-    if (!onAddFacilityCrop) return;
-    const res = onAddFacilityCrop(farm.id, facility.id, newFacCropName);
-    if (res.ok) {
-      setNewFacCropName('');
-      setAddingFacilityCrop(false);
-      setGwNotice('Registered crop onto facility.');
-    } else {
-      setCtrlErr(res.error);
-    }
-  };
-
-  const handleScannedGatewayQr = (raw: string) => {
-    const parsed = parseGatewayQrPayload(raw);
-    if (!parsed.ok || !parsed.gatewayId) {
-      return { ok: false, error: parsed.error || 'Unrecognized AG-GW QR label.' };
-    }
-    if (!onClaimGateway) {
-      return { ok: false, error: 'Gateway claiming is not wired yet.' };
-    }
-    const res = onClaimGateway({
-      gatewayId: parsed.gatewayId,
-      name: parsed.name,
-      farmId: farm.id,
-      facilityId: facility.id,
-      hardwareUid: parsed.hardwareUid,
-      mdnsHost: parsed.mdnsHost,
-      lanUrl: parsed.lanUrl,
-      cloudUrl: parsed.cloudUrl,
-      setupApSsid: parsed.setupApSsid,
-      bindFacilityControllers: true,
-    });
-    if (!res.ok) return res;
-    if (res.resolvedLanUrl && onSelectGateway) {
-      onSelectGateway(res.resolvedLanUrl, parsed.cloudUrl);
-    }
-    setGwNotice(
-      `Paired IntelliLink ${res.gatewayId}${res.resolvedLanUrl ? ` (${res.resolvedLanUrl})` : ''}`
-    );
-    return { ok: true };
-  };
-
-  const handleDiscoverCloud = async () => {
-    if (!onDiscoverGateways) return;
-    setGwNotice('Querying Cloud Relay (/api/gateways)...');
-    const res = await onDiscoverGateways();
-    if (res.ok) {
-      setGwNotice(
-        `Cloud Discovery: ${res.gateways.length} gateway(s) online · ${res.updatedCount} farm record(s) synced`
-      );
-      if (facilityGw && onSelectGateway) {
-        const match = res.gateways.find(
-          (g) => g.gatewayId.toLowerCase() === facilityGw.id.toLowerCase()
-        );
-        if (match?.lanUrl) onSelectGateway(match.lanUrl);
-      }
-    } else {
-      setGwNotice(res.error || 'Cloud Discovery failed.');
-    }
-  };
-
-  const handleBusScan = (gwId: string) => {
-    onRescanGateway(gwId);
-    setGwNotice(`Requested USB / RS-485 bus scan on ${gwId}`);
-  };
+  const [gwNotices, setGwNotices] = useState<Record<string, string>>({});
 
   useEffect(() => {
-    setExpandedCtrlId(initialExpandedControllerId ?? null);
+    if (initialExpandedControllerId) {
+      const targetCtrl = facility.controllers.find((c) => c.id === initialExpandedControllerId);
+      const targetGwId = targetCtrl?.intelliLinkId || facilityGateways[0]?.id;
+      setCardModes(targetGwId ? { [targetGwId]: 'devices' } : {});
+    } else {
+      setCardModes(facilityGateways[0] ? { [facilityGateways[0].id]: 'devices' } : {});
+    }
+    setEditingCtrlId(null);
   }, [facility.id, initialExpandedControllerId]);
 
-  const startEdit = (id: string, currentName: string, currentCrop?: string) => {
+  const toggleDevicesDropdown = (gwId: string) => {
+    setCardModes((prev) => ({
+      ...prev,
+      [gwId]: prev[gwId] === 'devices' ? null : 'devices',
+    }));
+  };
+
+  const toggleLinkInfo = (gwId: string) => {
+    setCardModes((prev) => ({
+      ...prev,
+      [gwId]: prev[gwId] === 'info' ? null : 'info',
+    }));
+  };
+
+  const getCropValue = (ctrl: FacilityNode['controllers'][number]) => {
+    if (cropDrafts[ctrl.id] !== undefined) return cropDrafts[ctrl.id];
+    if (ctrl.crops && ctrl.crops.length > 0) return ctrl.crops.join(', ');
+    return ctrl.crop || '';
+  };
+
+  const saveControllerCrop = (ctrl: FacilityNode['controllers'][number]) => {
+    const raw = getCropValue(ctrl);
+    const res = onRenameController(farm.id, facility.id, ctrl.id, { crop: raw });
+    if (!res.ok) {
+      setCropErrors((prev) => ({ ...prev, [ctrl.id]: res.error }));
+      return;
+    }
+    setCropErrors((prev) => {
+      const next = { ...prev };
+      delete next[ctrl.id];
+      return next;
+    });
+    setCropSavedIds((prev) => ({ ...prev, [ctrl.id]: true }));
+    setTimeout(() => {
+      setCropSavedIds((prev) => ({ ...prev, [ctrl.id]: false }));
+    }, 2200);
+  };
+
+  const startEditLabel = (id: string, currentName: string) => {
     setCtrlErr(null);
     if (editingCtrlId === id) {
       setEditingCtrlId(null);
@@ -844,14 +844,10 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
     }
     setEditingCtrlId(id);
     setDraftLabel(currentName);
-    setDraftCrop(currentCrop || '');
   };
 
-  const saveEdit = (ctrlId: string) => {
-    const res = onRenameController(farm.id, facility.id, ctrlId, {
-      label: draftLabel,
-      crop: isGrowFacilityType(facility.type) ? draftCrop : undefined,
-    });
+  const saveLabelEdit = (ctrlId: string) => {
+    const res = onRenameController(farm.id, facility.id, ctrlId, { label: draftLabel });
     if (!res.ok) {
       setCtrlErr(res.error);
       return;
@@ -870,368 +866,360 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
     setEditingCtrlId(null);
   };
 
+  const handleDiscoverCloud = async (gwId: string) => {
+    if (!onDiscoverGateways) return;
+    setGwNotices((prev) => ({ ...prev, [gwId]: 'Querying Cloud Relay (/api/gateways)...' }));
+    const res = await onDiscoverGateways();
+    if (res.ok) {
+      setGwNotices((prev) => ({
+        ...prev,
+        [gwId]: `Cloud Discovery: ${res.gateways.length} gateway(s) online · ${res.updatedCount} synced`,
+      }));
+    } else {
+      setGwNotices((prev) => ({ ...prev, [gwId]: res.error || 'Cloud Discovery failed.' }));
+    }
+  };
+
+  const handleBusScan = (gwId: string) => {
+    onRescanGateway(gwId);
+    setGwNotices((prev) => ({ ...prev, [gwId]: `Requested USB / RS-485 bus scan on ${gwId}` }));
+  };
+
   return (
     <View style={styles.screenGap}>
       <View>
         <View style={styles.rowBetweenCenter}>
-          <Text style={[styles.sectionHeading, { flex: 1, minWidth: 130 }]}>Controllers</Text>
+          <Text style={[styles.sectionHeading, { flex: 1, minWidth: 130 }]}>Device Link</Text>
           <View style={[styles.pillBadge, { backgroundColor: '#DCFCE7' }]}>
             <Text style={[styles.pillBadgeText, { color: '#15803D' }]}>
-              CONTROLLERS
+              DEVICE LINK
             </Text>
           </View>
         </View>
         <Text style={styles.mutedSmall}>
-          {farm.name} › {facility.name}
+          {farm.name} › {facility.name} · {facilityGateways.length}{' '}
+          {facilityGateways.length === 1 ? 'IntelliLink' : 'IntelliLinks'}
         </Text>
       </View>
 
-      {/* Facility Crops Registry Bar */}
-      {isGrowFacilityType(facility.type) && (
-        <View style={[styles.listCard, { gap: 8, borderColor: '#CBD5E1' }]}>
-          <View style={styles.rowBetweenCenter}>
-            <Text style={{ fontSize: 12, fontWeight: '800', color: '#0F172A' }}>
-              Registered Facility Crops ({facilityCrops.length})
-            </Text>
-            <TouchableOpacity
-              onPress={() => setAddingFacilityCrop((v) => !v)}
-              style={{
-                paddingHorizontal: 8,
-                paddingVertical: 4,
-                borderRadius: 6,
-                backgroundColor: '#F1F5F9',
-                borderWidth: 1,
-                borderColor: '#CBD5E1',
-              }}
-            >
-              <Text style={{ fontSize: 10.5, fontWeight: '800', color: '#0F172A' }}>
-                {addingFacilityCrop ? 'Done' : '+ Register Crop'}
-              </Text>
-            </TouchableOpacity>
-          </View>
-          <View style={styles.presetRow}>
-            {facilityCrops.map((fcName) => (
-              <View
-                key={fcName}
-                style={[styles.pillBadge, { backgroundColor: '#F0FDF4', borderWidth: 1, borderColor: '#BBF7D0' }]}
-              >
-                <Text style={[styles.pillBadgeText, { color: '#15803D' }]}>
-                  {fcName}
-                </Text>
-              </View>
-            ))}
-          </View>
-          {addingFacilityCrop && (
-            <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
-              <TextInput
-                value={newFacCropName}
-                onChangeText={setNewFacCropName}
-                placeholder="e.g. Pak Choy or Romanesco"
-                placeholderTextColor="#9CA3AF"
-                style={[styles.textInput, { flex: 1 }]}
-              />
-              <TouchableOpacity
-                onPress={handleRegisterFacilityCrop}
-                style={[styles.primaryEmeraldBtn, { paddingVertical: 9, paddingHorizontal: 12 }]}
-              >
-                <Text style={styles.primaryDarkBtnText}>Add</Text>
-              </TouchableOpacity>
-            </View>
-          )}
-        </View>
-      )}
-
-      {/* IntelliLink Edge Gateway Pairing & Auto-Discovery Card */}
-      <View
-        style={{
-          backgroundColor: '#0F172A',
-          borderRadius: 12,
-          borderWidth: 1,
-          borderColor: '#334155',
-          padding: 14,
-          gap: 10,
-        }}
-      >
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'flex-start',
-            justifyContent: 'space-between',
-            gap: 10,
-          }}
-        >
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text
-              style={{
-                fontSize: 10,
-                fontWeight: '800',
-                color: '#94A3B8',
-                letterSpacing: 0.6,
-              }}
-            >
-              INTELLILINK GATEWAY EDGE BRIDGE
-            </Text>
-            <Text
-              numberOfLines={2}
-              style={{ fontSize: 14, fontWeight: '800', color: '#F8FAFC', marginTop: 3 }}
-            >
-              {facilityGw ? `${facilityGw.id} · ${facilityGw.name}` : 'No IntelliLink Paired Yet'}
-            </Text>
-            <Text
-              numberOfLines={2}
-              style={{
-                fontSize: 11,
-                color: '#CBD5E1',
-                fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
-                marginTop: 3,
-              }}
-            >
-              {facilityGw
-                ? `${facilityGw.lanUrl || `http://${facilityGw.ipAddress}:8080`}${facilityGw.wifiSsid ? ` · Wi-Fi ${facilityGw.wifiSsid}` : ''}`
-                : 'Pair by IP / QR or run Auto-Discover'}
-            </Text>
-          </View>
-          <View
-            style={[
-              styles.pillBadge,
-              {
-                backgroundColor: facilityGw?.status === 'ONLINE' ? '#064E3B' : '#334155',
-                flexShrink: 0,
-              },
-            ]}
-          >
-            <Text
-              style={[
-                styles.pillBadgeText,
-                { color: facilityGw?.status === 'ONLINE' ? '#34D399' : '#CBD5E1' },
-              ]}
-            >
-              {facilityGw?.status || 'UNPAIRED'}
-            </Text>
-          </View>
-        </View>
-
-        <View style={{ gap: 8 }}>
-          <TouchableOpacity
-            onPress={() => setShowGwScanner(true)}
-            style={{
-              width: '100%',
-              backgroundColor: '#15803D',
-              paddingVertical: 10,
-              paddingHorizontal: 12,
-              borderRadius: 8,
-              alignItems: 'center',
-              justifyContent: 'center',
-            }}
-          >
-            <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }} numberOfLines={1}>
-              Pair Box QR / Enter Pi IP
-            </Text>
-          </TouchableOpacity>
-
-          {(onDiscoverGateways || facilityGw) && (
-            <View style={{ flexDirection: 'row', gap: 8 }}>
-              {onDiscoverGateways && (
-                <TouchableOpacity
-                  onPress={handleDiscoverCloud}
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    backgroundColor: '#1E293B',
-                    borderWidth: 1,
-                    borderColor: '#475569',
-                    paddingVertical: 9,
-                    paddingHorizontal: 8,
-                    borderRadius: 8,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <Text style={{ color: '#E2E8F0', fontSize: 11.5, fontWeight: '800' }} numberOfLines={1}>
-                    Auto-Discover IP
-                  </Text>
-                </TouchableOpacity>
-              )}
-              {facilityGw && (
-                <TouchableOpacity
-                  onPress={() => handleBusScan(facilityGw.id)}
-                  style={{
-                    flex: 1,
-                    minWidth: 0,
-                    backgroundColor: '#1E293B',
-                    borderWidth: 1,
-                    borderColor: '#475569',
-                    paddingVertical: 9,
-                    paddingHorizontal: 8,
-                    borderRadius: 8,
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                  }}
-                >
-                  <Text style={{ color: '#E2E8F0', fontSize: 11.5, fontWeight: '800' }} numberOfLines={1}>
-                    Scan Bus USB
-                  </Text>
-                </TouchableOpacity>
-              )}
-            </View>
-          )}
-        </View>
-        {gwNotice ? (
-          <Text style={{ fontSize: 11, fontWeight: '700', color: '#34D399' }}>
-            {gwNotice}
-          </Text>
-        ) : null}
-      </View>
-
-      <QrScannerModal
-        visible={showGwScanner}
-        title="Pair IntelliLink Gateway"
-        subtitle={`Scan the AG-GW box QR label on your Raspberry Pi to bind it to ${facility.name}.`}
-        placeholder="AG-GW|id=intellilink-qcil0321061|uid=...|mdns=intellilink-qcil0321061.local|lan=http://10.60.23.236:8080"
-        sampleLabel="Load Demo Pi QR"
-        samplePayload={buildGatewayQrPayload({
-          gatewayId: 'intellilink-qcil0321061',
-          hardwareUid: '258b62dce9fdef989d52817c9d29ad3d',
-          mdnsHost: 'intellilink-qcil0321061.local',
-          lanUrl: 'http://10.60.23.236:8080',
-          cloudUrl: cloudEndpointUrl || 'http://192.168.1.50:8090',
-          setupApSsid: 'IntelliLink-Setup-061',
-          setupApPassword: 'raspberry',
-        })}
-        onScanned={handleScannedGatewayQr}
-        onClose={() => setShowGwScanner(false)}
-      />
-
-      {facility.controllers.length === 0 && (
-        <View style={[styles.whiteCard, { alignItems: 'center', paddingVertical: 20 }]}>
-          <QrCode size={22} color="#15803D" />
-          <Text style={{ fontSize: 13, fontWeight: '700', color: '#111827', marginTop: 6 }}>
-            No Controllers Linked Yet
-          </Text>
-          <Text style={[styles.mutedSmall, { textAlign: 'center', marginTop: 2 }]}>
-            Tap + at the bottom-right to scan a hardware QR sticker or link an IntelliLink box.
-          </Text>
-        </View>
-      )}
-
-      {facility.controllers.map((ctrl) => {
-        const isUnconfigured = ctrl.alarmConfigured === false;
-        const isAttn = ctrl.status === 'ATTENTION' || isUnconfigured;
-        const isExpanded = expandedCtrlId === ctrl.id;
-        const isEditing = editingCtrlId === ctrl.id;
-        const displayName = ctrl.label || ctrl.model;
-        const ctrlGw = gateways.find((g) => g.id === ctrl.intelliLinkId) || gateways[0];
-        const ctrlLogs = gatewayLogs
-          .filter((l) => l.intelliLinkId === ctrl.intelliLinkId)
-          .slice(0, 3);
-        const ctrlTasks = siteTasks.filter(
+      {facilityGateways.map((gw, gwIdx) => {
+        const mode = cardModes[gw.id] ?? null;
+        const isDevicesOpen = mode === 'devices';
+        const isInfoOpen = mode === 'info';
+        const gwDevices = facility.controllers.filter((c) => {
+          const cid = (c.intelliLinkId || '').trim().toLowerCase();
+          if (cid === gw.id.toLowerCase()) return true;
+          return (
+            gwIdx === 0 &&
+            !facilityGateways.some((other) => other.id.toLowerCase() === cid)
+          );
+        });
+        const gwSerials = new Set(gwDevices.map((d) => d.serial));
+        const hasAttn = gwDevices.some(
+          (c) => c.status === 'ATTENTION' || c.alarmConfigured === false
+        );
+        const gwLogs = gatewayLogs
+          .filter((l) => l.intelliLinkId.toLowerCase() === gw.id.toLowerCase())
+          .slice(0, 4);
+        const gwTasks = siteTasks.filter(
           (t) =>
-            t.controllerSerial === ctrl.serial ||
+            (t.controllerSerial && gwSerials.has(t.controllerSerial)) ||
             (!t.controllerSerial && t.facilityId === facility.id)
         );
+        const gwNotice = gwNotices[gw.id];
+
         return (
           <View
-            key={ctrl.id}
-            style={[styles.listCard, isExpanded && styles.listCardSelected]}
+            key={gw.id}
+            style={[styles.listCard, (isDevicesOpen || isInfoOpen) && styles.listCardSelected]}
           >
-            <TouchableOpacity
-              onPress={() => setExpandedCtrlId(isExpanded ? null : ctrl.id)}
-              activeOpacity={0.85}
-              style={{ gap: 6 }}
+            {/* Card Header Row: Clicking Card Toggles Connected Devices; Dedicated (i) Button Toggles Info & Tasks */}
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+              }}
             >
-              <View style={styles.rowBetweenCenter}>
-                <View style={[styles.rowGap8, { flex: 1, minWidth: 130 }]}>
-                  <View
+              <TouchableOpacity
+                onPress={() => toggleDevicesDropdown(gw.id)}
+                activeOpacity={0.82}
+                style={{
+                  flex: 1,
+                  minWidth: 0,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
+                }}
+              >
+                <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                  <View style={styles.rowGap8}>
+                    <View
+                      style={[
+                        styles.dotIndicator,
+                        {
+                          backgroundColor:
+                            gw.status === 'OFFLINE'
+                              ? '#DC2626'
+                              : hasAttn
+                                ? '#D97706'
+                                : '#15803D',
+                        },
+                      ]}
+                    />
+                    <Text style={[styles.farmTitle, { fontSize: 15, flex: 1, minWidth: 0 }]}>
+                      {gw.name}
+                    </Text>
+                  </View>
+                  <Text
+                    numberOfLines={1}
                     style={[
-                      styles.dotIndicator,
-                      { backgroundColor: isAttn ? '#D97706' : '#15803D' },
+                      styles.monoSmall,
+                      { fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
                     ]}
-                  />
-                  <Text style={[styles.farmTitle, { fontSize: 15, flex: 1, minWidth: 0 }]}>
-                    {displayName}
+                  >
+                    {gw.id} · {gw.lanUrl || gw.ipAddress} · {gwDevices.length}{' '}
+                    {gwDevices.length === 1 ? 'Device' : 'Devices'}
                   </Text>
                 </View>
-                <View style={styles.rowGap8}>
+
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 0 }}>
                   <View
                     style={[
                       styles.pillBadge,
-                      { backgroundColor: isAttn ? '#FEF3C7' : '#DCFCE7' },
+                      { backgroundColor: gw.status === 'ONLINE' ? '#DCFCE7' : '#FEE2E2' },
                     ]}
                   >
                     <Text
                       style={[
                         styles.pillBadgeText,
-                        { color: isAttn ? '#B45309' : '#15803D' },
+                        { color: gw.status === 'ONLINE' ? '#15803D' : '#DC2626' },
                       ]}
                     >
-                      {isAttn ? 'ATTENTION' : ctrl.status}
+                      {gw.status}
                     </Text>
                   </View>
                   <ChevronDown
-                    size={15}
-                    color="#4B5563"
-                    style={{ transform: [{ rotate: isExpanded ? '180deg' : '0deg' }] }}
+                    size={16}
+                    color="#374151"
+                    style={{ transform: [{ rotate: isDevicesOpen ? '180deg' : '0deg' }] }}
                   />
                 </View>
-              </View>
-
-              <Text style={styles.monoSmall}>
-                {ctrl.model} · {ctrl.serial} · {ctrl.intelliLinkId} ({ctrl.usbPort})
-              </Text>
-              {isGrowFacilityType(facility.type) && (() => {
-                const ctrlCropList =
-                  ctrl.crops && ctrl.crops.length > 0
-                    ? ctrl.crops
-                    : [ctrl.crop || facility.crop].filter(Boolean);
-                if (ctrlCropList.length === 0) return null;
-                return (
-                  <Text style={[styles.mutedSmall, { color: '#15803D', fontWeight: '700' }]}>
-                    {ctrlCropList.length > 1 ? 'Crops' : 'Crop'}: {ctrlCropList.join(', ')} · EC{' '}
-                    {facility.metrics.ec.toFixed(2)} · pH {facility.metrics.ph.toFixed(2)}
-                  </Text>
-                );
-              })()}
-              {isUnconfigured && (
-                <Text style={{ fontSize: 11, fontWeight: '700', color: '#B45309' }}>
-                  Alarm not set · Open Controls to set alarm thresholds
-                </Text>
-              )}
-            </TouchableOpacity>
-
-            <View style={styles.farmCardFooter}>
-              <TouchableOpacity
-                onPress={() =>
-                  startEdit(
-                    ctrl.id,
-                    displayName,
-                    ctrl.crops && ctrl.crops.length > 0
-                      ? ctrl.crops.join(', ')
-                      : ctrl.crop || facility.crop
-                  )
-                }
-                style={styles.crumbChip}
-              >
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                  <Pencil size={10} color="#4B5563" />
-                  <Text style={styles.crumbChipText}>
-                    {isEditing ? 'Close' : 'Rename / Remove'}
-                  </Text>
-                </View>
               </TouchableOpacity>
+
               <TouchableOpacity
-                onPress={() => onSelectController(ctrl.id)}
-                activeOpacity={0.85}
-                style={styles.drillBadge}
+                testID={`gw-info-btn-${gw.id}`}
+                accessibilityLabel={`Link information and tasks for ${gw.id}`}
+                onPress={() => toggleLinkInfo(gw.id)}
+                hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                style={{
+                  width: 32,
+                  height: 32,
+                  borderRadius: 8,
+                  borderWidth: 1,
+                  borderColor: isInfoOpen ? '#0F172A' : '#CBD5E1',
+                  backgroundColor: isInfoOpen ? '#0F172A' : '#F8FAFC',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  flexShrink: 0,
+                }}
               >
-                <Text style={styles.drillBadgeText}>
-                  Controls & {ctrl.sensors.length} Probes
-                </Text>
-                <ChevronRight size={12} color="#34D399" />
+                <Info size={16} color={isInfoOpen ? '#34D399' : '#334155'} />
               </TouchableOpacity>
             </View>
 
-            {/* Uncollapsed Dropdown: IntelliLink Connection Log, Re-scan/Scan Pi, & Controller Tasks */}
-            {isExpanded && (
+            {/* Dropdown 1: Connected Devices under this IntelliLink */}
+            {isDevicesOpen && (
+              <View
+                style={{
+                  marginTop: 8,
+                  paddingTop: 10,
+                  borderTopWidth: 1,
+                  borderTopColor: '#E5E7EB',
+                  gap: 10,
+                }}
+              >
+                {gwDevices.length === 0 ? (
+                  <View
+                    style={{
+                      backgroundColor: '#F8FAFC',
+                      borderRadius: 10,
+                      borderWidth: 1,
+                      borderColor: '#E2E8F0',
+                      padding: 12,
+                      alignItems: 'center',
+                      gap: 6,
+                    }}
+                  >
+                    <Text style={{ fontSize: 12, fontWeight: '700', color: '#334155', textAlign: 'center' }}>
+                      No connected controllers on {gw.id} yet.
+                    </Text>
+                    <TouchableOpacity
+                      onPress={onOpenLinkController}
+                      style={[styles.primaryEmeraldBtn, { paddingVertical: 8, paddingHorizontal: 14 }]}
+                    >
+                      <QrCode size={14} color="#FFFFFF" />
+                      <Text style={styles.primaryDarkBtnText}>Link Controller Device</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : (
+                  gwDevices.map((ctrl) => {
+                    const isUnconfigured = ctrl.alarmConfigured === false;
+                    const isCtrlAttn = ctrl.status === 'ATTENTION' || isUnconfigured;
+                    const displayName = ctrl.label || ctrl.model;
+                    const isEditingName = editingCtrlId === ctrl.id;
+                    const cropErr = cropErrors[ctrl.id];
+                    const cropSaved = Boolean(cropSavedIds[ctrl.id]);
+
+                    return (
+                      <View
+                        key={ctrl.id}
+                        style={{
+                          backgroundColor: '#FFFFFF',
+                          borderRadius: 10,
+                          borderWidth: 1,
+                          borderColor: isCtrlAttn ? '#FCD34D' : '#CBD5E1',
+                          padding: 10,
+                          gap: 8,
+                        }}
+                      >
+                        <View
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 8,
+                          }}
+                        >
+                          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+                            <View style={styles.rowGap8}>
+                              <View
+                                style={[
+                                  styles.dotIndicator,
+                                  { backgroundColor: isCtrlAttn ? '#D97706' : '#15803D' },
+                                ]}
+                              />
+                              <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#0F172A', flexShrink: 1 }}>
+                                {displayName}
+                              </Text>
+                            </View>
+                            <Text style={styles.monoSmall}>
+                              {ctrl.model} · {ctrl.serial} · {ctrl.usbPort}
+                            </Text>
+                            {isUnconfigured && (
+                              <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#B45309' }}>
+                                Alarm thresholds not configured yet
+                              </Text>
+                            )}
+                          </View>
+
+                          <TouchableOpacity
+                            onPress={() => onSelectController(ctrl.id)}
+                            activeOpacity={0.85}
+                            style={styles.drillBadge}
+                          >
+                            <Text style={styles.drillBadgeText}>
+                              Controls & {ctrl.sensors.length} Probes
+                            </Text>
+                            <ChevronRight size={12} color="#34D399" />
+                          </TouchableOpacity>
+                        </View>
+
+                        {isGrowFacilityType(facility.type) && (
+                          <View style={{ gap: 4 }}>
+                            <Text style={[styles.inputLabel, { marginBottom: 0 }]}>
+                              Crop(s) for This Controller (auto-syncs to Yield)
+                            </Text>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                              <TextInput
+                                value={getCropValue(ctrl)}
+                                onChangeText={(txt) => {
+                                  setCropDrafts((prev) => ({ ...prev, [ctrl.id]: txt }));
+                                  setCropSavedIds((prev) => ({ ...prev, [ctrl.id]: false }));
+                                }}
+                                placeholder="Type crop(s), e.g. Vine Tomatoes, Basil"
+                                placeholderTextColor="#9CA3AF"
+                                style={[styles.textInput, { flex: 1 }]}
+                              />
+                              <TouchableOpacity
+                                onPress={() => saveControllerCrop(ctrl)}
+                                style={{
+                                  backgroundColor: '#15803D',
+                                  paddingVertical: 9,
+                                  paddingHorizontal: 14,
+                                  borderRadius: 8,
+                                }}
+                              >
+                                <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>
+                                  Save
+                                </Text>
+                              </TouchableOpacity>
+                            </View>
+                            {cropSaved && (
+                              <Text style={{ fontSize: 11, fontWeight: '700', color: '#15803D' }}>
+                                Saved crop assignment to controller & Yield.
+                              </Text>
+                            )}
+                            {cropErr && <Text style={styles.errorText}>{cropErr}</Text>}
+                          </View>
+                        )}
+
+                        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <TouchableOpacity
+                            onPress={() => startEditLabel(ctrl.id, displayName)}
+                            style={styles.crumbChip}
+                          >
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                              <Pencil size={10} color="#4B5563" />
+                              <Text style={styles.crumbChipText}>
+                                {isEditingName ? 'Close' : 'Rename / Remove Device'}
+                              </Text>
+                            </View>
+                          </TouchableOpacity>
+                        </View>
+
+                        {isEditingName && (
+                          <View style={{ paddingTop: 6, borderTopWidth: 1, borderTopColor: '#E5E7EB', gap: 6 }}>
+                            <TextInput
+                              value={draftLabel}
+                              onChangeText={setDraftLabel}
+                              placeholder="Device nickname"
+                              style={styles.textInput}
+                            />
+                            {ctrlErr && <Text style={styles.errorText}>{ctrlErr}</Text>}
+                            <View style={styles.actionPairRow}>
+                              <TouchableOpacity
+                                style={[styles.primaryEmeraldBtn, { flex: 1, paddingVertical: 8 }]}
+                                onPress={() => saveLabelEdit(ctrl.id)}
+                              >
+                                <Text style={styles.primaryDarkBtnText}>Save Name</Text>
+                              </TouchableOpacity>
+                              <TouchableOpacity
+                                style={[
+                                  styles.secondaryOutlineBtn,
+                                  { marginTop: 0, borderColor: '#FCA5A5', backgroundColor: '#FEF2F2' },
+                                ]}
+                                onPress={() => removeCtrl(ctrl.id)}
+                              >
+                                <Trash2 size={13} color="#DC2626" />
+                                <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#DC2626' }}>
+                                  Remove
+                                </Text>
+                              </TouchableOpacity>
+                            </View>
+                          </View>
+                        )}
+                      </View>
+                    );
+                  })
+                )}
+              </View>
+            )}
+
+            {/* Dropdown 2: Separate (i) Button -> Link Information & Tasks */}
+            {isInfoOpen && (
               <View
                 style={{
                   marginTop: 8,
@@ -1243,90 +1231,122 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
               >
                 <View
                   style={{
-                    backgroundColor: '#F8FAFC',
+                    backgroundColor: '#0F172A',
                     borderRadius: 10,
                     borderWidth: 1,
-                    borderColor: '#E2E8F0',
-                    padding: 10,
+                    borderColor: '#334155',
+                    padding: 12,
                     gap: 6,
                   }}
                 >
-                  <View style={styles.rowBetweenCenter}>
-                    <View style={[styles.rowGap8, { flex: 1 }]}>
-                      <Wifi size={14} color="#15803D" />
-                      <View style={{ flex: 1 }}>
-                        <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#111827' }}>
-                          IntelliLink: {ctrl.intelliLinkId} ({ctrl.usbPort})
-                        </Text>
-                        {ctrlGw && (
-                          <Text style={styles.mutedSmall}>
-                            {ctrlGw.name} · Port {ctrl.usbPort} · {ctrlGw.firmware}
-                          </Text>
-                        )}
-                      </View>
-                    </View>
+                  <View style={styles.rowGap8}>
+                    <Wifi size={14} color="#34D399" />
+                    <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#F8FAFC' }}>
+                      Link Information · {gw.id}
+                    </Text>
                   </View>
-
-                  <View style={styles.actionPairRow}>
-                    <TouchableOpacity
-                      onPress={() => onRescanGateway(ctrl.intelliLinkId)}
-                      style={[styles.crumbChip, { flex: 1, alignItems: 'center' }]}
-                    >
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                        <RefreshCw size={10} color="#15803D" />
-                        <Text style={[styles.crumbChipText, { color: '#15803D' }]}>
-                          Re-scan Pi
-                        </Text>
-                      </View>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      onPress={onOpenLinkController}
-                      style={[styles.crumbChip, { flex: 1, alignItems: 'center' }]}
-                    >
-                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                        <QrCode size={10} color="#111827" />
-                        <Text style={[styles.crumbChipText, { color: '#111827' }]}>
-                          Scan Pi / QR
-                        </Text>
-                      </View>
-                    </TouchableOpacity>
-                  </View>
-
-                  <Text style={[styles.inputLabel, { marginTop: 2, marginBottom: 0 }]}>
-                    Connection Log ({ctrl.intelliLinkId})
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      color: '#CBD5E1',
+                      fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+                    }}
+                  >
+                    Endpoint: {gw.lanUrl || `http://${gw.ipAddress}:8080`}
+                    {gw.mdnsHost ? ` (${gw.mdnsHost})` : ''}
                   </Text>
-                  {ctrlLogs.map((log) => (
-                    <View
-                      key={`${ctrl.id}-${log.id}`}
+                  <Text style={{ fontSize: 11, color: '#94A3B8' }}>
+                    {gw.hardware} · {gw.firmware}
+                    {gw.wifiSsid
+                      ? ` · Wi-Fi ${gw.wifiSsid}${gw.wifiRssiDbm != null ? ` (${gw.wifiRssiDbm} dBm)` : ''}`
+                      : ''}
+                  </Text>
+
+                  <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
+                    <TouchableOpacity
+                      onPress={() => handleBusScan(gw.id)}
                       style={{
-                        borderLeftWidth: 2,
-                        borderLeftColor:
-                          log.level === 'ERROR'
-                            ? '#DC2626'
-                            : log.level === 'WARN'
-                              ? '#D97706'
-                              : '#15803D',
-                        paddingLeft: 8,
-                        paddingVertical: 1,
+                        flex: 1,
+                        backgroundColor: '#15803D',
+                        paddingVertical: 8,
+                        borderRadius: 8,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexDirection: 'row',
+                        gap: 5,
                       }}
                     >
-                      <Text style={{ fontSize: 10, fontWeight: '700', color: '#475569' }}>
-                        {log.timestamp} · {log.level}
+                      <RefreshCw size={12} color="#FFFFFF" />
+                      <Text style={{ color: '#FFFFFF', fontSize: 11.5, fontWeight: '800' }}>
+                        Scan USB Bus
                       </Text>
-                      <Text style={{ fontSize: 10.5, color: '#111827' }}>{log.message}</Text>
-                    </View>
-                  ))}
+                    </TouchableOpacity>
+                    {onDiscoverGateways && (
+                      <TouchableOpacity
+                        onPress={() => {
+                          void handleDiscoverCloud(gw.id);
+                        }}
+                        style={{
+                          flex: 1,
+                          backgroundColor: '#1E293B',
+                          borderWidth: 1,
+                          borderColor: '#475569',
+                          paddingVertical: 8,
+                          borderRadius: 8,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <Text style={{ color: '#E2E8F0', fontSize: 11.5, fontWeight: '800' }}>
+                          Auto-Discover IP
+                        </Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                  {gwNotice ? (
+                    <Text style={{ fontSize: 11, fontWeight: '700', color: '#34D399' }}>
+                      {gwNotice}
+                    </Text>
+                  ) : null}
                 </View>
 
-                {/* Controller-Specific Tasks */}
+                <View style={{ gap: 6 }}>
+                  <Text style={styles.inputLabel}>Connection Log ({gw.id})</Text>
+                  {gwLogs.length === 0 ? (
+                    <Text style={styles.mutedSmall}>No recent log events for {gw.id}.</Text>
+                  ) : (
+                    gwLogs.map((log) => (
+                      <View
+                        key={`${gw.id}-${log.id}`}
+                        style={{
+                          borderLeftWidth: 2,
+                          borderLeftColor:
+                            log.level === 'ERROR'
+                              ? '#DC2626'
+                              : log.level === 'WARN'
+                                ? '#D97706'
+                                : '#15803D',
+                          paddingLeft: 8,
+                          paddingVertical: 1,
+                        }}
+                      >
+                        <Text style={{ fontSize: 10, fontWeight: '700', color: '#475569' }}>
+                          {log.timestamp} · {log.level}
+                        </Text>
+                        <Text style={{ fontSize: 10.5, color: '#111827' }}>{log.message}</Text>
+                      </View>
+                    ))
+                  )}
+                </View>
+
                 <View style={{ gap: 6 }}>
                   <Text style={styles.inputLabel}>
-                    Tasks for {ctrl.serial} ({ctrlTasks.length})
+                    Link & Facility Tasks ({gwTasks.length})
                   </Text>
-                  {ctrlTasks.length === 0 ? (
-                    <Text style={styles.mutedSmall}>No open tasks for {ctrl.serial}.</Text>
+                  {gwTasks.length === 0 ? (
+                    <Text style={styles.mutedSmall}>No open tasks for {gw.id}.</Text>
                   ) : (
-                    ctrlTasks.map((t) => (
+                    gwTasks.map((t) => (
                       <TouchableOpacity
                         key={t.id}
                         onPress={() => onToggleTask(t.id)}
@@ -1364,7 +1384,7 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
                     <TextInput
                       value={newTaskTitle}
                       onChangeText={setNewTaskTitle}
-                      placeholder={`Add task for ${ctrl.serial}...`}
+                      placeholder={`Add task for ${gw.id}...`}
                       placeholderTextColor="#9CA3AF"
                       style={[styles.textInput, { flex: 1, minWidth: 140 }]}
                     />
@@ -1376,7 +1396,7 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
                           facility.id,
                           newTaskTitle,
                           'Inspection',
-                          ctrl.serial
+                          gwDevices[0]?.serial
                         );
                         if (!res.ok) {
                           setTaskErr(res.error);
@@ -1390,99 +1410,6 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
                     </TouchableOpacity>
                   </View>
                   {taskErr && <Text style={styles.errorText}>{taskErr}</Text>}
-                </View>
-              </View>
-            )}
-
-            {isEditing && (
-              <View
-                style={{
-                  marginTop: 8,
-                  paddingTop: 8,
-                  borderTopWidth: 1,
-                  borderTopColor: '#E5E7EB',
-                  gap: 6,
-                }}
-              >
-                <Text style={styles.inputLabel}>Controller Nickname / Zone Label</Text>
-                <TextInput
-                  value={draftLabel}
-                  onChangeText={setDraftLabel}
-                  placeholder="e.g. Bay 1 Main Doser"
-                  style={styles.textInput}
-                />
-                {isGrowFacilityType(facility.type) && (
-                  <View style={{ gap: 6 }}>
-                    <Text style={styles.inputLabel}>
-                      Assigned Crop(s) from {facility.name} *
-                    </Text>
-                    {facilityCrops.length > 0 ? (
-                      <View style={styles.presetRow}>
-                        {facilityCrops.map((cName) => {
-                          const selected = draftCrop
-                            .split(',')
-                            .map((s) => s.trim().toLowerCase())
-                            .includes(cName.toLowerCase());
-                          return (
-                            <TouchableOpacity
-                              key={cName}
-                              style={[
-                                styles.presetBtn,
-                                selected && styles.presetBtnActive,
-                                { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
-                              ]}
-                              onPress={() => {
-                                const parts = draftCrop
-                                  .split(',')
-                                  .map((s) => s.trim())
-                                  .filter(Boolean);
-                                const exists = parts.some(
-                                  (p) => p.toLowerCase() === cName.toLowerCase()
-                                );
-                                const next = exists
-                                  ? parts.filter((p) => p.toLowerCase() !== cName.toLowerCase())
-                                  : [...parts, cName];
-                                setDraftCrop(next.join(', '));
-                              }}
-                            >
-                              <CheckSquare
-                                size={12}
-                                color={selected ? '#15803D' : '#9CA3AF'}
-                              />
-                              <Text style={[styles.presetText, selected && styles.presetTextActive]}>
-                                {cName}
-                              </Text>
-                            </TouchableOpacity>
-                          );
-                        })}
-                      </View>
-                    ) : (
-                      <Text style={styles.mutedSmall}>
-                        Register at least one crop on this facility header first.
-                      </Text>
-                    )}
-                  </View>
-                )}
-                {ctrlErr && <Text style={styles.errorText}>{ctrlErr}</Text>}
-                <View style={[styles.actionPairRow, { marginTop: 4 }]}>
-                  <TouchableOpacity
-                    style={[styles.primaryEmeraldBtn, { flex: 1 }]}
-                    onPress={() => saveEdit(ctrl.id)}
-                  >
-                    <Text style={styles.primaryDarkBtnText}>Save Name</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[
-                      styles.secondaryOutlineBtn,
-                      { marginTop: 0, borderColor: '#FCA5A5', backgroundColor: '#FEF2F2' },
-                    ]}
-                    onPress={() => removeCtrl(ctrl.id)}
-                  >
-                    <Trash2 size={14} color="#DC2626" />
-                    <Text style={{ fontSize: 12, fontWeight: '700', color: '#DC2626' }}>
-                      Remove
-                    </Text>
-                  </TouchableOpacity>
                 </View>
               </View>
             )}
@@ -1630,7 +1557,6 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
   facility,
   gateways,
   onLink,
-  onAddFacilityCrop,
 }) => {
   const defaultGw =
     gateways.find((g) => g.facilityIds?.includes(facility.id)) ||
@@ -1641,8 +1567,6 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
   const [label, setLabel] = useState('');
   const [crop, setCrop] = useState('');
   const [showCtrlScanner, setShowCtrlScanner] = useState(false);
-  const [showRegisterFacCrop, setShowRegisterFacCrop] = useState(false);
-  const [newFacCropText, setNewFacCropText] = useState('');
   const [model, setModel] = useState<ControllerModel>('IntelliDose Controller');
   const [serial, setSerial] = useState('ID-7104-NZ');
   const [intelliLinkId, setIntelliLinkId] = useState(defaultGw.id);
@@ -1847,9 +1771,16 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
         {isGrowFacilityType(facility.type) && (
           <View style={{ marginTop: 10, gap: 8 }}>
             <Text style={styles.inputLabel}>
-              5. Assigned Crop(s) from {facility.name} * (Pick 1 or more)
+              5. Crop(s) Monitored by This Controller * (feeds Yield tab)
             </Text>
-            {facilityCrops.length > 0 ? (
+            <TextInput
+              value={crop}
+              onChangeText={setCrop}
+              placeholder="Type crop(s), e.g. Vine Tomatoes (comma for multiple)"
+              placeholderTextColor="#9CA3AF"
+              style={styles.textInput}
+            />
+            {facilityCrops.length > 0 && (
               <View style={styles.presetRow}>
                 {facilityCrops.map((cName) => {
                   const selected = crop
@@ -1888,53 +1819,6 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
                     </TouchableOpacity>
                   );
                 })}
-              </View>
-            ) : (
-              <Text style={styles.mutedSmall}>
-                No crops registered on this facility yet. Register one below first.
-              </Text>
-            )}
-
-            {onAddFacilityCrop && (
-              <View style={{ gap: 6 }}>
-                <TouchableOpacity
-                  onPress={() => setShowRegisterFacCrop((v) => !v)}
-                  style={{ alignSelf: 'flex-start' }}
-                >
-                  <Text style={{ fontSize: 11, fontWeight: '800', color: '#15803D' }}>
-                    {showRegisterFacCrop ? '− Hide Facility Crop Registration' : '+ Register New Crop under Facility First'}
-                  </Text>
-                </TouchableOpacity>
-                {showRegisterFacCrop && (
-                  <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
-                    <TextInput
-                      value={newFacCropText}
-                      onChangeText={setNewFacCropText}
-                      placeholder="New crop name for this facility"
-                      placeholderTextColor="#9CA3AF"
-                      style={[styles.textInput, { flex: 1 }]}
-                    />
-                    <TouchableOpacity
-                      onPress={() => {
-                        const res = onAddFacilityCrop(farm.id, facility.id, newFacCropText);
-                        if (res.ok) {
-                          const trimmed = newFacCropText.trim();
-                          const parts = crop.split(',').map((s) => s.trim()).filter(Boolean);
-                          if (trimmed && !parts.some((p) => p.toLowerCase() === trimmed.toLowerCase())) {
-                            setCrop([...parts, trimmed].join(', '));
-                          }
-                          setNewFacCropText('');
-                          setShowRegisterFacCrop(false);
-                        } else {
-                          setErrorMsg(res.error);
-                        }
-                      }}
-                      style={[styles.primaryEmeraldBtn, { paddingVertical: 9, paddingHorizontal: 12 }]}
-                    >
-                      <Text style={styles.primaryDarkBtnText}>Register</Text>
-                    </TouchableOpacity>
-                  </View>
-                )}
               </View>
             )}
           </View>

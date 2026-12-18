@@ -184,7 +184,7 @@ export function QrScannerModal({
   const canRenderCamera = Boolean(CameraViewComp && hasPermission && !cameraError);
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}>
       <View style={styles.modalBackdrop}>
         <View style={[styles.modalBox, { padding: 16, maxHeight: '90%' }]}>
           <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>

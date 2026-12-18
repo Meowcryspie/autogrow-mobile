@@ -16,19 +16,24 @@ import {
   Activity,
   ArrowLeft,
   Bell,
+  Cpu,
   Droplet,
   Layers,
   Lock,
   Plus,
   QrCode,
+  RefreshCw,
   ShieldCheck,
   Sliders,
   SlidersHorizontal,
   Thermometer,
   TrendingUp,
   User,
+  Wifi,
   X,
 } from 'lucide-react-native';
+import { QrScannerModal } from '../components/QrScannerModal';
+import { buildGatewayQrPayload, parseGatewayQrPayload } from '../utils/qrParser';
 import { useMobileTelemetry } from '../hooks/useMobileTelemetry';
 import { EcGaugeSvg } from '../components/graphics/NativeGraphics';
 import {
@@ -90,7 +95,6 @@ export const AutogrowMobileApp: React.FC = () => {
     renameFarm,
     deleteFarm,
     addFacility,
-    addFacilityCrop,
     renameFacility,
     deleteFacility,
     linkControllerToFacility,
@@ -134,10 +138,10 @@ export const AutogrowMobileApp: React.FC = () => {
     alarms: 'Alarms',
     profile: 'Profile',
     facilities: 'Facilities',
-    controllers: 'Controllers',
+    controllers: 'Device Link',
     controller_detail: 'Controller',
     add_farm: 'New Farm',
-    link_controller: 'Link Controller',
+    link_controller: 'Link Hardware',
   };
   const HIERARCHY_PARENT: Partial<Record<ScreenTab, ScreenTab>> = {
     add_farm: 'farms',
@@ -158,6 +162,9 @@ export const AutogrowMobileApp: React.FC = () => {
   const [lastDoseMsg, setLastDoseMsg] = useState<string>('12 mins ago');
   const [showControllerConfig, setShowControllerConfig] = useState<boolean>(false);
   const [showFilterModal, setShowFilterModal] = useState<boolean>(false);
+  const [showDeviceLinkMenu, setShowDeviceLinkMenu] = useState<boolean>(false);
+  const [showGatewayQrModal, setShowGatewayQrModal] = useState<boolean>(false);
+  const [deviceLinkNotice, setDeviceLinkNotice] = useState<string | null>(null);
   const [trendsFarmId, setTrendsFarmId] = useState<string>(farms[0]?.id || '');
   const [trendsTimeframe, setTrendsTimeframe] = useState<StandardTimeFilter>('24H');
   const [yieldFarmId, setYieldFarmId] = useState<string>(farms[0]?.id || '');
@@ -416,9 +423,12 @@ export const AutogrowMobileApp: React.FC = () => {
         };
       case 'controllers':
         return {
-          open: false,
-          label: 'Scan QR / Link Controller',
-          onPress: () => navigateTo('link_controller'),
+          open: showDeviceLinkMenu,
+          label: 'Device Link Actions (Pair IntelliLink or Controller)',
+          onPress: () => {
+            setDeviceLinkNotice(null);
+            setShowDeviceLinkMenu((v) => !v);
+          },
         };
       case 'yield_crop':
         return {
@@ -564,7 +574,7 @@ export const AutogrowMobileApp: React.FC = () => {
             />
           )}
 
-          {/* ================= CONTROLLERS, INTELLILINK LOGS & FACILITY TASKS ================= */}
+          {/* ================= DEVICE LINK (INTELLILINKS -> CONNECTED DEVICES, INFO & TASKS) ================= */}
           {activeScreen === 'controllers' && (
             <ControllersListView
               farm={selectedFarm}
@@ -583,13 +593,8 @@ export const AutogrowMobileApp: React.FC = () => {
               onRescanGateway={rescanGateway}
               onRenameController={renameController}
               onDeleteController={deleteController}
-              onAddFacilityCrop={addFacilityCrop}
-              onClaimGateway={claimGateway}
               onDiscoverGateways={discoverGatewaysFromCloud}
               cloudEndpointUrl={cloudEndpointUrl}
-              onSelectGateway={(lanUrl, cloudUrl) => {
-                void configureConnection(lanUrl, '', cloudUrl || cloudEndpointUrl || undefined);
-              }}
             />
           )}
 
@@ -598,7 +603,6 @@ export const AutogrowMobileApp: React.FC = () => {
               farm={selectedFarm}
               facility={selectedFacility}
               gateways={gateways}
-              onAddFacilityCrop={addFacilityCrop}
               onLink={(input) => {
                 const res = linkControllerToFacility(input);
                 if (res.ok) replaceCurrentScreen('controller_detail');
@@ -1717,6 +1721,118 @@ export const AutogrowMobileApp: React.FC = () => {
           </Pressable>
         </Pressable>
       </Modal>
+
+      {/* Device Link QR Action Sheet Modal (Bottom-Right QR Button) */}
+      <Modal
+        transparent
+        visible={showDeviceLinkMenu && activeScreen === 'controllers'}
+        animationType="fade"
+        onRequestClose={() => setShowDeviceLinkMenu(false)}
+      >
+        <Pressable
+          style={styles.modalBackdrop}
+          onPress={() => setShowDeviceLinkMenu(false)}
+        >
+          <Pressable
+            style={[styles.modalBox, { gap: 10 }]}
+            onPress={(e) => e.stopPropagation()}
+          >
+            <View style={styles.rowBetweenCenter}>
+              <Text style={styles.modalTitle}>Device Link Actions</Text>
+              <TouchableOpacity onPress={() => setShowDeviceLinkMenu(false)}>
+                <X size={18} color="#4B5563" />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.mutedSmall}>
+              Facility: {selectedFarm.name} › {selectedFacility.name}
+            </Text>
+
+            <TouchableOpacity
+              style={styles.primaryEmeraldBtn}
+              onPress={() => {
+                setShowDeviceLinkMenu(false);
+                setShowGatewayQrModal(true);
+              }}
+            >
+              <Wifi size={15} color="#FFFFFF" />
+              <Text style={styles.primaryDarkBtnText}>Pair New IntelliLink (QR / IP)</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={styles.primaryDarkBtn}
+              onPress={() => {
+                setShowDeviceLinkMenu(false);
+                navigateTo('link_controller');
+              }}
+            >
+              <Cpu size={15} color="#FFFFFF" />
+              <Text style={styles.primaryDarkBtnText}>Link Controller (IntelliDose / Climate)</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.secondaryOutlineBtn, { marginTop: 0 }]}
+              onPress={async () => {
+                setDeviceLinkNotice('Discovering gateways via Cloud Relay...');
+                const res = await discoverGatewaysFromCloud();
+                if (res.ok) {
+                  setDeviceLinkNotice(
+                    `Synced ${res.gateways.length} gateway(s) from Cloud Relay.`
+                  );
+                } else {
+                  setDeviceLinkNotice(res.error || 'Cloud Relay discovery failed.');
+                }
+              }}
+            >
+              <RefreshCw size={14} color="#374151" />
+              <Text style={styles.secondaryOutlineText}>Auto-Discover Gateways (Cloud)</Text>
+            </TouchableOpacity>
+
+            {deviceLinkNotice ? (
+              <Text style={styles.successText}>{deviceLinkNotice}</Text>
+            ) : null}
+          </Pressable>
+        </Pressable>
+      </Modal>
+
+      <QrScannerModal
+        visible={showGatewayQrModal}
+        title="Pair IntelliLink Gateway"
+        subtitle={`Scan AG-GW QR or enter Pi IP to add an IntelliLink to ${selectedFacility.name}.`}
+        placeholder="e.g. 10.60.23.236 or AG-GW|id=intellilink-qcil0321061|lan=http://10.60.23.236:8080"
+        sampleLabel="Load Demo Pi QR"
+        samplePayload={buildGatewayQrPayload({
+          gatewayId: 'intellilink-qcil0321061',
+          hardwareUid: '258b62dce9fdef989d52817c9d29ad3d',
+          mdnsHost: 'intellilink-qcil0321061.local',
+          lanUrl: 'http://10.60.23.236:8080',
+          cloudUrl: cloudEndpointUrl || 'http://192.168.1.50:8090',
+          setupApSsid: 'IntelliLink-Setup-061',
+          setupApPassword: 'raspberry',
+        })}
+        onScanned={(raw) => {
+          const parsed = parseGatewayQrPayload(raw);
+          if (!parsed.ok || !parsed.gatewayId) {
+            return { ok: false, error: parsed.error || 'Unrecognized IntelliLink QR or IP.' };
+          }
+          const res = claimGateway({
+            gatewayId: parsed.gatewayId,
+            name: parsed.name,
+            farmId: selectedFarm.id,
+            facilityId: selectedFacility.id,
+            hardwareUid: parsed.hardwareUid,
+            mdnsHost: parsed.mdnsHost,
+            lanUrl: parsed.lanUrl,
+            cloudUrl: parsed.cloudUrl,
+            setupApSsid: parsed.setupApSsid,
+            bindFacilityControllers: false,
+          });
+          if (res.ok && res.resolvedLanUrl) {
+            void configureConnection(res.resolvedLanUrl, '', parsed.cloudUrl || cloudEndpointUrl || undefined);
+          }
+          return res;
+        }}
+        onClose={() => setShowGatewayQrModal(false)}
+      />
 
       {/* Two-Step Hardware Safety Confirmation Modal */}
       <Modal
