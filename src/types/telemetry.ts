@@ -133,6 +133,31 @@ export interface IntelliLinkGateway {
   uplink: 'Ethernet LAN' | 'Wi-Fi 2.4 GHz';
   ipAddress: string;
   status: 'ONLINE' | 'OFFLINE';
+  hardwareUid?: string;
+  mdnsHost?: string;
+  lanUrl?: string;
+  cloudUrl?: string;
+  wifiSsid?: string;
+  wifiRssiDbm?: number | null;
+  setupApSsid?: string;
+  facilityIds?: string[];
+  lastDiscoveredAt?: string;
+}
+
+export interface CloudDiscoveredGateway {
+  gatewayId: string;
+  hardwareUid?: string;
+  lanIp?: string;
+  lanUrl?: string;
+  mdnsHost?: string;
+  mdnsUrl?: string;
+  wifiSsid?: string;
+  wifiRssiDbm?: number | null;
+  cpuTempC?: number | null;
+  controllerAttached: boolean;
+  usbDevices: string[];
+  piRelayOnline: boolean;
+  lastPiIngestAt?: number;
 }
 
 export interface YieldBatchRecord {

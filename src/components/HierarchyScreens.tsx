@@ -36,7 +36,8 @@ import {
   CONTROLLER_MODELS,
   FACILITY_TYPE_LABELS,
 } from '../data/farmsSeed';
-import { parseControllerQrPayload } from '../utils/qrParser';
+import { buildGatewayQrPayload, parseControllerQrPayload, parseGatewayQrPayload } from '../utils/qrParser';
+import { QrScannerModal } from './QrScannerModal';
 import { FarmDesignSvg } from './graphics/NativeGraphics';
 import { mobileStyles as styles } from '../styles/mobileStyles';
 
@@ -753,6 +754,31 @@ interface ControllersListViewProps {
     facilityId: string,
     controllerId: string
   ) => { ok: true } | { ok: false; error: string };
+  onSelectGateway?: (url: string, cloudUrl?: string) => void;
+  onAddFacilityCrop?: (
+    farmId: string,
+    facilityId: string,
+    cropName: string
+  ) => { ok: true; crops: string[] } | { ok: false; error: string };
+  onClaimGateway?: (input: {
+    gatewayId: string;
+    name?: string;
+    farmId: string;
+    facilityId?: string;
+    hardwareUid?: string;
+    mdnsHost?: string;
+    lanUrl?: string;
+    cloudUrl?: string;
+    setupApSsid?: string;
+    bindFacilityControllers?: boolean;
+  }) => { ok: true; gatewayId: string; resolvedLanUrl?: string } | { ok: false; error: string };
+  onDiscoverGateways?: () => Promise<{
+    ok: boolean;
+    gateways: Array<{ gatewayId: string; lanUrl?: string; wifiSsid?: string }>;
+    updatedCount: number;
+    error?: string;
+  }>;
+  cloudEndpointUrl?: string;
 }
 
 export const ControllersListView: React.FC<ControllersListViewProps> = ({
@@ -769,6 +795,11 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
   onRescanGateway,
   onRenameController,
   onDeleteController,
+  onSelectGateway,
+  onAddFacilityCrop,
+  onClaimGateway,
+  onDiscoverGateways,
+  cloudEndpointUrl,
 }) => {
   const [expandedCtrlId, setExpandedCtrlId] = useState<string | null>(
     initialExpandedControllerId
@@ -779,6 +810,91 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
   const [ctrlErr, setCtrlErr] = useState<string | null>(null);
   const [newTaskTitle, setNewTaskTitle] = useState('');
   const [taskErr, setTaskErr] = useState<string | null>(null);
+  const [addingFacilityCrop, setAddingFacilityCrop] = useState(false);
+  const [newFacCropName, setNewFacCropName] = useState('');
+  const [showGwScanner, setShowGwScanner] = useState(false);
+  const [gwNotice, setGwNotice] = useState<string | null>(null);
+
+  const facilityCrops =
+    facility.crops && facility.crops.length > 0
+      ? facility.crops
+      : facility.crop
+        ? [facility.crop]
+        : [];
+
+  const facilityGw =
+    gateways.find((g) => g.facilityIds?.includes(facility.id)) ||
+    gateways.find((g) =>
+      facility.controllers.some((c) => c.intelliLinkId.toLowerCase() === g.id.toLowerCase())
+    ) ||
+    gateways.find((g) => g.farmId === farm.id) ||
+    gateways[0];
+
+  const handleRegisterFacilityCrop = () => {
+    if (!onAddFacilityCrop) return;
+    const res = onAddFacilityCrop(farm.id, facility.id, newFacCropName);
+    if (res.ok) {
+      setNewFacCropName('');
+      setAddingFacilityCrop(false);
+      setGwNotice('Registered crop onto facility.');
+    } else {
+      setCtrlErr(res.error);
+    }
+  };
+
+  const handleScannedGatewayQr = (raw: string) => {
+    const parsed = parseGatewayQrPayload(raw);
+    if (!parsed.ok || !parsed.gatewayId) {
+      return { ok: false, error: parsed.error || 'Unrecognized AG-GW QR label.' };
+    }
+    if (!onClaimGateway) {
+      return { ok: false, error: 'Gateway claiming is not wired yet.' };
+    }
+    const res = onClaimGateway({
+      gatewayId: parsed.gatewayId,
+      name: parsed.name,
+      farmId: farm.id,
+      facilityId: facility.id,
+      hardwareUid: parsed.hardwareUid,
+      mdnsHost: parsed.mdnsHost,
+      lanUrl: parsed.lanUrl,
+      cloudUrl: parsed.cloudUrl,
+      setupApSsid: parsed.setupApSsid,
+      bindFacilityControllers: true,
+    });
+    if (!res.ok) return res;
+    if (res.resolvedLanUrl && onSelectGateway) {
+      onSelectGateway(res.resolvedLanUrl, parsed.cloudUrl);
+    }
+    setGwNotice(
+      `Paired IntelliLink ${res.gatewayId}${res.resolvedLanUrl ? ` (${res.resolvedLanUrl})` : ''}`
+    );
+    return { ok: true };
+  };
+
+  const handleDiscoverCloud = async () => {
+    if (!onDiscoverGateways) return;
+    setGwNotice('Querying Cloud Relay (/api/gateways)...');
+    const res = await onDiscoverGateways();
+    if (res.ok) {
+      setGwNotice(
+        `Cloud Discovery: ${res.gateways.length} gateway(s) online · ${res.updatedCount} farm record(s) synced`
+      );
+      if (facilityGw && onSelectGateway) {
+        const match = res.gateways.find(
+          (g) => g.gatewayId.toLowerCase() === facilityGw.id.toLowerCase()
+        );
+        if (match?.lanUrl) onSelectGateway(match.lanUrl);
+      }
+    } else {
+      setGwNotice(res.error || 'Cloud Discovery failed.');
+    }
+  };
+
+  const handleBusScan = (gwId: string) => {
+    onRescanGateway(gwId);
+    setGwNotice(`Requested USB / RS-485 bus scan on ${gwId}`);
+  };
 
   useEffect(() => {
     setExpandedCtrlId(initialExpandedControllerId ?? null);
@@ -833,6 +949,190 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
           {farm.name} › {facility.name}
         </Text>
       </View>
+
+      {/* Facility Crops Registry Bar */}
+      {isGrowFacilityType(facility.type) && (
+        <View style={[styles.listCard, { gap: 8, borderColor: '#CBD5E1' }]}>
+          <View style={styles.rowBetweenCenter}>
+            <Text style={{ fontSize: 12, fontWeight: '800', color: '#0F172A' }}>
+              Registered Facility Crops ({facilityCrops.length})
+            </Text>
+            <TouchableOpacity
+              onPress={() => setAddingFacilityCrop((v) => !v)}
+              style={{
+                paddingHorizontal: 8,
+                paddingVertical: 4,
+                borderRadius: 6,
+                backgroundColor: '#F1F5F9',
+                borderWidth: 1,
+                borderColor: '#CBD5E1',
+              }}
+            >
+              <Text style={{ fontSize: 10.5, fontWeight: '800', color: '#0F172A' }}>
+                {addingFacilityCrop ? 'Done' : '+ Register Crop'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+          <View style={styles.presetRow}>
+            {facilityCrops.map((fcName) => (
+              <View
+                key={fcName}
+                style={[styles.pillBadge, { backgroundColor: '#F0FDF4', borderWidth: 1, borderColor: '#BBF7D0' }]}
+              >
+                <Text style={[styles.pillBadgeText, { color: '#15803D' }]}>
+                  {fcName}
+                </Text>
+              </View>
+            ))}
+          </View>
+          {addingFacilityCrop && (
+            <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+              <TextInput
+                value={newFacCropName}
+                onChangeText={setNewFacCropName}
+                placeholder="e.g. Pak Choy or Romanesco"
+                placeholderTextColor="#9CA3AF"
+                style={[styles.textInput, { flex: 1 }]}
+              />
+              <TouchableOpacity
+                onPress={handleRegisterFacilityCrop}
+                style={[styles.primaryEmeraldBtn, { paddingVertical: 9, paddingHorizontal: 12 }]}
+              >
+                <Text style={styles.primaryDarkBtnText}>Add</Text>
+              </TouchableOpacity>
+            </View>
+          )}
+        </View>
+      )}
+
+      {/* IntelliLink Edge Gateway Pairing & Auto-Discovery Card */}
+      <View
+        style={{
+          backgroundColor: '#0F172A',
+          borderRadius: 12,
+          borderWidth: 1,
+          borderColor: '#334155',
+          padding: 12,
+          gap: 8,
+        }}
+      >
+        <View style={styles.rowBetweenCenter}>
+          <View style={{ flex: 1 }}>
+            <Text style={{ fontSize: 10, fontWeight: '800', color: '#94A3B8', letterSpacing: 0.6 }}>
+              INTELLILINK GATEWAY EDGE BRIDGE
+            </Text>
+            <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#F8FAFC', marginTop: 2 }}>
+              {facilityGw ? `${facilityGw.id} · ${facilityGw.name}` : 'No IntelliLink Paired Yet'}
+            </Text>
+            <Text style={{ fontSize: 10.5, color: '#94A3B8', fontFamily: 'monospace', marginTop: 2 }}>
+              {facilityGw
+                ? `${facilityGw.lanUrl || `http://${facilityGw.ipAddress}:8080`}${facilityGw.wifiSsid ? ` · Wi-Fi ${facilityGw.wifiSsid}` : ''}`
+                : 'Pair sticker QR or run Cloud Discovery'}
+            </Text>
+          </View>
+          <View
+            style={[
+              styles.pillBadge,
+              { backgroundColor: facilityGw?.status === 'ONLINE' ? '#064E3B' : '#334155' },
+            ]}
+          >
+            <Text
+              style={[
+                styles.pillBadgeText,
+                { color: facilityGw?.status === 'ONLINE' ? '#34D399' : '#CBD5E1' },
+              ]}
+            >
+              {facilityGw?.status || 'UNPAIRED'}
+            </Text>
+          </View>
+        </View>
+
+        <View style={styles.actionPairRow}>
+          <TouchableOpacity
+            onPress={() => setShowGwScanner(true)}
+            style={{
+              flex: 1,
+              minWidth: 110,
+              backgroundColor: '#15803D',
+              paddingVertical: 8,
+              paddingHorizontal: 10,
+              borderRadius: 8,
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            <Text style={{ color: '#FFFFFF', fontSize: 11, fontWeight: '800' }}>
+              Pair Box QR
+            </Text>
+          </TouchableOpacity>
+          {onDiscoverGateways && (
+            <TouchableOpacity
+              onPress={handleDiscoverCloud}
+              style={{
+                flex: 1,
+                minWidth: 110,
+                backgroundColor: '#1E293B',
+                borderWidth: 1,
+                borderColor: '#475569',
+                paddingVertical: 8,
+                paddingHorizontal: 10,
+                borderRadius: 8,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Text style={{ color: '#E2E8F0', fontSize: 11, fontWeight: '800' }}>
+                Auto-Discover IP
+              </Text>
+            </TouchableOpacity>
+          )}
+          {facilityGw && (
+            <TouchableOpacity
+              onPress={() => handleBusScan(facilityGw.id)}
+              style={{
+                flex: 1,
+                minWidth: 110,
+                backgroundColor: '#1E293B',
+                borderWidth: 1,
+                borderColor: '#475569',
+                paddingVertical: 8,
+                paddingHorizontal: 10,
+                borderRadius: 8,
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <Text style={{ color: '#E2E8F0', fontSize: 11, fontWeight: '800' }}>
+                Scan Bus USB
+              </Text>
+            </TouchableOpacity>
+          )}
+        </View>
+        {gwNotice ? (
+          <Text style={{ fontSize: 11, fontWeight: '700', color: '#34D399' }}>
+            {gwNotice}
+          </Text>
+        ) : null}
+      </View>
+
+      <QrScannerModal
+        visible={showGwScanner}
+        title="Pair IntelliLink Gateway"
+        subtitle={`Scan the AG-GW box QR label on your Raspberry Pi to bind it to ${facility.name}.`}
+        placeholder="AG-GW|id=intellilink-qcil0321061|uid=...|mdns=intellilink-qcil0321061.local|lan=http://10.60.23.236:8080"
+        sampleLabel="Load Demo Pi QR"
+        samplePayload={buildGatewayQrPayload({
+          gatewayId: 'intellilink-qcil0321061',
+          hardwareUid: '258b62dce9fdef989d52817c9d29ad3d',
+          mdnsHost: 'intellilink-qcil0321061.local',
+          lanUrl: 'http://10.60.23.236:8080',
+          cloudUrl: cloudEndpointUrl || 'http://192.168.1.50:8090',
+          setupApSsid: 'IntelliLink-Setup-061',
+          setupApPassword: 'raspberry',
+        })}
+        onScanned={handleScannedGatewayQr}
+        onClose={() => setShowGwScanner(false)}
+      />
 
       {facility.controllers.length === 0 && (
         <View style={[styles.whiteCard, { alignItems: 'center', paddingVertical: 20 }]}>
@@ -1144,13 +1444,13 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
                   style={styles.textInput}
                 />
                 {isGrowFacilityType(facility.type) && (
-                  <>
+                  <View style={{ gap: 6 }}>
                     <Text style={styles.inputLabel}>
-                      Assigned Crop(s) (1 or Many · Comma-separated)
+                      Assigned Crop(s) from {facility.name} *
                     </Text>
-                    {facility.crops && facility.crops.length > 0 && (
+                    {facilityCrops.length > 0 ? (
                       <View style={styles.presetRow}>
-                        {facility.crops.map((cName) => {
+                        {facilityCrops.map((cName) => {
                           const selected = draftCrop
                             .split(',')
                             .map((s) => s.trim().toLowerCase())
@@ -1158,7 +1458,11 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
                           return (
                             <TouchableOpacity
                               key={cName}
-                              style={[styles.presetBtn, selected && styles.presetBtnActive]}
+                              style={[
+                                styles.presetBtn,
+                                selected && styles.presetBtnActive,
+                                { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
+                              ]}
                               onPress={() => {
                                 const parts = draftCrop
                                   .split(',')
@@ -1173,21 +1477,23 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
                                 setDraftCrop(next.join(', '));
                               }}
                             >
+                              <CheckSquare
+                                size={12}
+                                color={selected ? '#15803D' : '#9CA3AF'}
+                              />
                               <Text style={[styles.presetText, selected && styles.presetTextActive]}>
-                                {cName.split('(')[0].trim()}
+                                {cName}
                               </Text>
                             </TouchableOpacity>
                           );
                         })}
                       </View>
+                    ) : (
+                      <Text style={styles.mutedSmall}>
+                        Register at least one crop on this facility header first.
+                      </Text>
                     )}
-                    <TextInput
-                      value={draftCrop}
-                      onChangeText={setDraftCrop}
-                      placeholder="e.g. Sweet Basil (Genovese), Crisphead Lettuce"
-                      style={styles.textInput}
-                    />
-                  </>
+                  </View>
                 )}
                 {ctrlErr && <Text style={styles.errorText}>{ctrlErr}</Text>}
                 <View style={[styles.actionPairRow, { marginTop: 4 }]}>
@@ -1344,6 +1650,11 @@ interface LinkControllerViewProps {
   onLink: (
     input: LinkControllerInput
   ) => { ok: true; controllerId: string } | { ok: false; error: string };
+  onAddFacilityCrop?: (
+    farmId: string,
+    facilityId: string,
+    cropName: string
+  ) => { ok: true; crops: string[] } | { ok: false; error: string };
 }
 
 export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
@@ -1351,36 +1662,50 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
   facility,
   gateways,
   onLink,
+  onAddFacilityCrop,
 }) => {
-  const defaultGw = gateways.find((g) => g.farmId === farm.id) || gateways[0];
+  const defaultGw =
+    gateways.find((g) => g.facilityIds?.includes(facility.id)) ||
+    gateways.find((g) => g.farmId === farm.id) ||
+    gateways[0];
   const [qrInput, setQrInput] = useState('');
   const [qrFeedback, setQrFeedback] = useState<string | null>(null);
   const [label, setLabel] = useState('');
-  const [crop, setCrop] = useState(
-    isGrowFacilityType(facility.type)
-      ? facility.crops && facility.crops.length > 0
-        ? facility.crops.join(', ')
-        : facility.crop
-      : ''
-  );
+  const [crop, setCrop] = useState('');
+  const [showCtrlScanner, setShowCtrlScanner] = useState(false);
+  const [showRegisterFacCrop, setShowRegisterFacCrop] = useState(false);
+  const [newFacCropText, setNewFacCropText] = useState('');
   const [model, setModel] = useState<ControllerModel>('IntelliDose Controller');
   const [serial, setSerial] = useState('ID-7104-NZ');
   const [intelliLinkId, setIntelliLinkId] = useState(defaultGw.id);
   const [usbPort, setUsbPort] = useState('USB-1');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const applyQrString = (raw: string) => {
+  const facilityCrops =
+    facility.crops && facility.crops.length > 0
+      ? facility.crops
+      : facility.crop
+        ? [facility.crop]
+        : [];
+
+  useEffect(() => {
+    setCrop('');
+  }, [facility.id]);
+
+  const applyQrString = (raw: string): { ok: boolean; error?: string } => {
     setErrorMsg(null);
     const parsed = parseControllerQrPayload(raw);
     if (!parsed.ok || !parsed.serial) {
-      setQrFeedback(parsed.error || 'Invalid QR code.');
-      return;
+      const err = parsed.error || 'Invalid QR code.';
+      setQrFeedback(err);
+      return { ok: false, error: err };
     }
     setSerial(parsed.serial);
     if (parsed.model) setModel(parsed.model);
     if (parsed.intelliLinkId) setIntelliLinkId(parsed.intelliLinkId);
     if (parsed.usbPort) setUsbPort(parsed.usbPort);
     setQrFeedback(`QR decoded: ${parsed.serial} (${parsed.model || model})`);
+    return { ok: true };
   };
 
   const handleConfirm = () => {
@@ -1435,10 +1760,17 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
         />
         <View style={[styles.actionPairRow, { marginTop: 8 }]}>
           <TouchableOpacity
+            style={[styles.primaryEmeraldBtn, { flex: 1 }]}
+            onPress={() => setShowCtrlScanner(true)}
+          >
+            <QrCode size={14} color="#FFFFFF" />
+            <Text style={styles.primaryDarkBtnText}>Open Camera QR</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
             style={[styles.primaryDarkBtn, { flex: 1 }]}
             onPress={() => applyQrString(qrInput)}
           >
-            <Text style={styles.primaryDarkBtnText}>Decode QR</Text>
+            <Text style={styles.primaryDarkBtnText}>Decode Input</Text>
           </TouchableOpacity>
           <TouchableOpacity
             style={[styles.secondaryOutlineBtn, { flex: 1, marginTop: 0 }]}
@@ -1448,11 +1780,25 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
               applyQrString(sample);
             }}
           >
-            <Text style={styles.secondaryOutlineText}>Simulate QR Scan</Text>
+            <Text style={styles.secondaryOutlineText}>Sample Sticker</Text>
           </TouchableOpacity>
         </View>
         {qrFeedback && <Text style={styles.successText}>{qrFeedback}</Text>}
       </View>
+
+      <QrScannerModal
+        visible={showCtrlScanner}
+        title="Scan Controller QR"
+        subtitle="Point your camera at an IntelliDose or IntelliClimate QR sticker (AG-QR|...)."
+        placeholder="AG-QR|serial=ID-8820-NZ|model=IntelliDose Controller|pi=IL-PI-01|port=USB-2"
+        sampleLabel="Sample Controller QR"
+        samplePayload={`AG-QR|serial=ID-8820-NZ|model=IntelliDose Controller|pi=${defaultGw.id}|port=USB-2`}
+        onScanned={(raw) => {
+          setQrInput(raw);
+          return applyQrString(raw);
+        }}
+        onClose={() => setShowCtrlScanner(false)}
+      />
 
       {/* Manual / Decoded Controller Assignment */}
       <View style={styles.whiteCard}>
@@ -1531,13 +1877,13 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
         />
 
         {isGrowFacilityType(facility.type) && (
-          <View style={{ marginTop: 10, gap: 6 }}>
+          <View style={{ marginTop: 10, gap: 8 }}>
             <Text style={styles.inputLabel}>
-              5. Assigned Crop(s) (Tap to toggle 1 or multiple crops for Yield)
+              5. Assigned Crop(s) from {facility.name} * (Pick 1 or more)
             </Text>
-            {facility.crops && facility.crops.length > 0 && (
+            {facilityCrops.length > 0 ? (
               <View style={styles.presetRow}>
-                {facility.crops.map((cName) => {
+                {facilityCrops.map((cName) => {
                   const selected = crop
                     .split(',')
                     .map((s) => s.trim().toLowerCase())
@@ -1545,7 +1891,11 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
                   return (
                     <TouchableOpacity
                       key={cName}
-                      style={[styles.presetBtn, selected && styles.presetBtnActive]}
+                      style={[
+                        styles.presetBtn,
+                        selected && styles.presetBtnActive,
+                        { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 5 },
+                      ]}
                       onPress={() => {
                         const parts = crop
                           .split(',')
@@ -1560,21 +1910,65 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
                         setCrop(next.join(', '));
                       }}
                     >
+                      <CheckSquare
+                        size={13}
+                        color={selected ? '#15803D' : '#9CA3AF'}
+                      />
                       <Text style={[styles.presetText, selected && styles.presetTextActive]}>
-                        {cName.split('(')[0].trim()}
+                        {cName}
                       </Text>
                     </TouchableOpacity>
                   );
                 })}
               </View>
+            ) : (
+              <Text style={styles.mutedSmall}>
+                No crops registered on this facility yet. Register one below first.
+              </Text>
             )}
-            <TextInput
-              value={crop}
-              onChangeText={setCrop}
-              placeholder="e.g. Sweet Basil, Crisphead Lettuce (comma for multiple)"
-              placeholderTextColor="#9CA3AF"
-              style={styles.textInput}
-            />
+
+            {onAddFacilityCrop && (
+              <View style={{ gap: 6 }}>
+                <TouchableOpacity
+                  onPress={() => setShowRegisterFacCrop((v) => !v)}
+                  style={{ alignSelf: 'flex-start' }}
+                >
+                  <Text style={{ fontSize: 11, fontWeight: '800', color: '#15803D' }}>
+                    {showRegisterFacCrop ? '− Hide Facility Crop Registration' : '+ Register New Crop under Facility First'}
+                  </Text>
+                </TouchableOpacity>
+                {showRegisterFacCrop && (
+                  <View style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
+                    <TextInput
+                      value={newFacCropText}
+                      onChangeText={setNewFacCropText}
+                      placeholder="New crop name for this facility"
+                      placeholderTextColor="#9CA3AF"
+                      style={[styles.textInput, { flex: 1 }]}
+                    />
+                    <TouchableOpacity
+                      onPress={() => {
+                        const res = onAddFacilityCrop(farm.id, facility.id, newFacCropText);
+                        if (res.ok) {
+                          const trimmed = newFacCropText.trim();
+                          const parts = crop.split(',').map((s) => s.trim()).filter(Boolean);
+                          if (trimmed && !parts.some((p) => p.toLowerCase() === trimmed.toLowerCase())) {
+                            setCrop([...parts, trimmed].join(', '));
+                          }
+                          setNewFacCropText('');
+                          setShowRegisterFacCrop(false);
+                        } else {
+                          setErrorMsg(res.error);
+                        }
+                      }}
+                      style={[styles.primaryEmeraldBtn, { paddingVertical: 9, paddingHorizontal: 12 }]}
+                    >
+                      <Text style={styles.primaryDarkBtnText}>Register</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+              </View>
+            )}
           </View>
         )}
 

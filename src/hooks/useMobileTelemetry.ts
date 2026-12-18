@@ -681,7 +681,19 @@ export function useMobileTelemetry() {
 
       const targetFarm = farms.find((f) => f.id === input.farmId);
       const targetFac = targetFarm?.facilities.find((fac) => fac.id === input.facilityId);
-      const existing = targetFac?.controllers.find(
+      if (!targetFarm || !targetFac) {
+        return { ok: false, error: 'Selected facility was not found.' };
+      }
+
+      const ctrlCrops = parseCropList(input.crop);
+      if (isGrowFacilityType(targetFac.type) && ctrlCrops.length === 0) {
+        return {
+          ok: false,
+          error: 'Select at least one crop registered under this facility for this controller.',
+        };
+      }
+
+      const existing = targetFac.controllers.find(
         (c) => c.serial.toUpperCase() === cleanSerial
       );
       const newId = existing ? existing.id : `${cleanSerial}-${Date.now().toString().slice(-3)}`;
@@ -693,21 +705,18 @@ export function useMobileTelemetry() {
             ...farm,
             facilities: farm.facilities.map((fac) => {
               if (fac.id !== input.facilityId) return fac;
-              const ctrlCrops = parseCropList(input.crop);
               const assignedList =
                 ctrlCrops.length > 0
                   ? ctrlCrops
-                  : fac.crops && fac.crops.length > 0
-                    ? fac.crops
-                    : fac.crop
-                      ? [fac.crop]
-                      : [];
+                  : isGrowFacilityType(fac.type)
+                    ? []
+                    : ['General Utility'];
               const nextFacCrops =
-                isGrowFacilityType(fac.type) && assignedList.length > 0
+                isGrowFacilityType(fac.type) && ctrlCrops.length > 0
                   ? Array.from(
                       new Set([
                         ...(fac.crops || (fac.crop ? [fac.crop] : [])),
-                        ...assignedList,
+                        ...ctrlCrops,
                       ])
                     )
                   : fac.crops;
@@ -723,7 +732,7 @@ export function useMobileTelemetry() {
                           crop: assignedList[0] || c.crop || fac.crop,
                           crops:
                             ctrlCrops.length > 0
-                              ? Array.from(new Set([...(c.crops || []), ...ctrlCrops]))
+                              ? ctrlCrops
                               : c.crops || assignedList,
                           model: input.model,
                           intelliLinkId: input.intelliLinkId,
@@ -737,7 +746,7 @@ export function useMobileTelemetry() {
               const newCtrl: AttachedController = {
                 id: newId,
                 label: input.label?.trim() || input.model,
-                crop: assignedList[0] || fac.crop,
+                crop: assignedList[0] || 'General Utility',
                 crops: assignedList,
                 model: input.model,
                 serial: cleanSerial,
@@ -792,7 +801,13 @@ export function useMobileTelemetry() {
       if (cleanLabel.length < 2) {
         return { ok: false, error: 'Controller name must be at least 2 characters.' };
       }
+      const targetFac = farms
+        .find((f) => f.id === farmId)
+        ?.facilities.find((fc) => fc.id === facilityId);
       const ctrlCrops = parseCropList(updates.crop);
+      if (updates.crop !== undefined && targetFac && isGrowFacilityType(targetFac.type) && ctrlCrops.length === 0) {
+        return { ok: false, error: 'Pick at least one facility crop for this controller.' };
+      }
       setFarms((prev) =>
         prev.map((farm) =>
           farm.id !== farmId
@@ -838,7 +853,7 @@ export function useMobileTelemetry() {
       );
       return { ok: true };
     },
-    []
+    [farms]
   );
 
   const deleteController = useCallback(
@@ -901,6 +916,260 @@ export function useMobileTelemetry() {
       return { ok: true };
     },
     [gateways]
+  );
+
+  const addFacilityCrop = useCallback(
+    (
+      farmId: string,
+      facilityId: string,
+      rawCrop: string
+    ): { ok: true; crops: string[] } | { ok: false; error: string } => {
+      const clean = rawCrop.trim();
+      if (clean.length < 2) {
+        return { ok: false, error: 'Enter a crop name (at least 2 characters).' };
+      }
+      let nextList: string[] = [];
+      setFarms((prev) =>
+        prev.map((farm) => {
+          if (farm.id !== farmId) return farm;
+          return {
+            ...farm,
+            facilities: farm.facilities.map((fac) => {
+              if (fac.id !== facilityId) return fac;
+              const existing = fac.crops && fac.crops.length > 0 ? fac.crops : fac.crop ? [fac.crop] : [];
+              const deduped = existing.some((c) => c.toLowerCase() === clean.toLowerCase())
+                ? existing
+                : [...existing, clean];
+              nextList = deduped;
+              return {
+                ...fac,
+                crop: deduped[0] || clean,
+                crops: deduped,
+              };
+            }),
+          };
+        })
+      );
+      return { ok: true, crops: nextList };
+    },
+    []
+  );
+
+  const [discoveredGateways, setDiscoveredGateways] = useState<
+    Array<{
+      gatewayId: string;
+      hardwareUid?: string;
+      lanIp?: string;
+      lanUrl?: string;
+      mdnsHost?: string;
+      mdnsUrl?: string;
+      wifiSsid?: string;
+      wifiRssiDbm?: number | null;
+      cpuTempC?: number | null;
+      controllerAttached: boolean;
+      usbDevices: string[];
+      piRelayOnline: boolean;
+      lastPiIngestAt?: number;
+    }>
+  >([]);
+
+  const discoverGatewaysFromCloud = useCallback(
+    async (
+      cloudBaseOverride?: string
+    ): Promise<{
+      ok: boolean;
+      gateways: typeof discoveredGateways;
+      updatedCount: number;
+      error?: string;
+    }> => {
+      const base = (cloudBaseOverride ?? cloudEndpointUrl ?? '').trim().replace(/\/+$/, '');
+      if (!base) {
+        return {
+          ok: false,
+          gateways: [],
+          updatedCount: 0,
+          error: 'Enter or configure a Cloud Relay URL first (e.g. http://192.168.1.50:8090).',
+        };
+      }
+      try {
+        const headers: Record<string, string> = {};
+        if (bearerRef.current) headers.Authorization = `Bearer ${bearerRef.current}`;
+        const res = await fetch(`${base}/api/gateways`, { headers });
+        if (!res.ok) {
+          return { ok: false, gateways: [], updatedCount: 0, error: `Relay HTTP ${res.status}` };
+        }
+        const payload = await res.json();
+        const rows = Array.isArray(payload?.gateways) ? payload.gateways : [];
+        const mapped = rows
+          .filter((r: any) => typeof r?.gateway_id === 'string' && r.gateway_id.trim())
+          .map((r: any) => ({
+            gatewayId: String(r.gateway_id).trim(),
+            hardwareUid: typeof r.hardware_uid === 'string' ? r.hardware_uid : undefined,
+            lanIp: typeof r.lan_ip === 'string' ? r.lan_ip : undefined,
+            lanUrl: typeof r.lan_url === 'string' ? r.lan_url : undefined,
+            mdnsHost: typeof r.mdns_host === 'string' ? r.mdns_host : undefined,
+            mdnsUrl: typeof r.mdns_url === 'string' ? r.mdns_url : undefined,
+            wifiSsid: typeof r.wifi_ssid === 'string' ? r.wifi_ssid : undefined,
+            wifiRssiDbm: typeof r.wifi_rssi_dbm === 'number' ? r.wifi_rssi_dbm : null,
+            cpuTempC: typeof r.cpu_temp_c === 'number' ? r.cpu_temp_c : null,
+            controllerAttached: Boolean(r.controller_attached),
+            usbDevices: Array.isArray(r.usb_devices) ? r.usb_devices.map(String) : [],
+            piRelayOnline: Boolean(r.pi_relay_online),
+            lastPiIngestAt: typeof r.last_pi_ingest_at === 'number' ? r.last_pi_ingest_at : undefined,
+          }));
+
+        setDiscoveredGateways(mapped);
+
+        let updatedCount = 0;
+        const nowIso = new Date().toISOString();
+        setGateways((prev) =>
+          prev.map((gw) => {
+            const match = mapped.find(
+              (m: any) =>
+                m.gatewayId.toLowerCase() === gw.id.toLowerCase() ||
+                (gw.hardwareUid && m.hardwareUid && m.hardwareUid === gw.hardwareUid)
+            );
+            if (!match) return gw;
+            updatedCount += 1;
+            const hostOrIp = match.lanIp || match.lanUrl || gw.ipAddress;
+            return {
+              ...gw,
+              hardwareUid: match.hardwareUid || gw.hardwareUid,
+              mdnsHost: match.mdnsHost || gw.mdnsHost,
+              lanUrl: match.lanUrl || gw.lanUrl,
+              cloudUrl: base,
+              wifiSsid: match.wifiSsid || gw.wifiSsid,
+              wifiRssiDbm: match.wifiRssiDbm ?? gw.wifiRssiDbm,
+              ipAddress: hostOrIp,
+              uplink: match.wifiSsid ? 'Wi-Fi 2.4 GHz' : gw.uplink,
+              status: match.piRelayOnline ? 'ONLINE' : gw.status,
+              lastDiscoveredAt: nowIso,
+            };
+          })
+        );
+
+        return { ok: true, gateways: mapped, updatedCount };
+      } catch {
+        return {
+          ok: false,
+          gateways: [],
+          updatedCount: 0,
+          error: `Cloud Relay unreachable at ${base}`,
+        };
+      }
+    },
+    [cloudEndpointUrl]
+  );
+
+  const claimGateway = useCallback(
+    (input: {
+      gatewayId: string;
+      name?: string;
+      farmId: string;
+      facilityId?: string;
+      hardwareUid?: string;
+      mdnsHost?: string;
+      lanUrl?: string;
+      cloudUrl?: string;
+      setupApSsid?: string;
+      bindFacilityControllers?: boolean;
+    }): { ok: true; gatewayId: string; resolvedLanUrl?: string } | { ok: false; error: string } => {
+      const rawId = input.gatewayId.trim();
+      if (rawId.length < 3) {
+        return { ok: false, error: 'Invalid IntelliLink Gateway ID.' };
+      }
+      const discovered = discoveredGateways.find(
+        (d) =>
+          d.gatewayId.toLowerCase() === rawId.toLowerCase() ||
+          (input.hardwareUid && d.hardwareUid === input.hardwareUid)
+      );
+      const resolvedLanUrl = discovered?.lanUrl || input.lanUrl;
+      const resolvedMdns = discovered?.mdnsHost || input.mdnsHost;
+      const resolvedCloud = input.cloudUrl || cloudEndpointUrl || undefined;
+      const resolvedIp =
+        discovered?.lanIp ||
+        (resolvedLanUrl ? resolvedLanUrl.replace(/^https?:\/\//i, '').replace(/:\d+.*$/, '') : '') ||
+        resolvedMdns ||
+        '192.168.10.2';
+
+      let targetGatewayId = rawId;
+      setGateways((prev) => {
+        const existingIdx = prev.findIndex(
+          (g) =>
+            g.id.toLowerCase() === rawId.toLowerCase() ||
+            (input.hardwareUid && g.hardwareUid && g.hardwareUid === input.hardwareUid)
+        );
+        if (existingIdx >= 0) {
+          const existing = prev[existingIdx];
+          targetGatewayId = existing.id;
+          const nextFacilityIds = input.facilityId
+            ? Array.from(new Set([...(existing.facilityIds || []), input.facilityId]))
+            : existing.facilityIds;
+          const updated: IntelliLinkGateway = {
+            ...existing,
+            farmId: input.farmId,
+            name: input.name?.trim() || existing.name,
+            hardwareUid: input.hardwareUid || discovered?.hardwareUid || existing.hardwareUid,
+            mdnsHost: resolvedMdns || existing.mdnsHost,
+            lanUrl: resolvedLanUrl || existing.lanUrl,
+            cloudUrl: resolvedCloud || existing.cloudUrl,
+            wifiSsid: discovered?.wifiSsid || existing.wifiSsid,
+            wifiRssiDbm: discovered?.wifiRssiDbm ?? existing.wifiRssiDbm,
+            setupApSsid: input.setupApSsid || existing.setupApSsid,
+            facilityIds: nextFacilityIds,
+            ipAddress: resolvedIp || existing.ipAddress,
+            status: discovered?.piRelayOnline === false ? 'OFFLINE' : 'ONLINE',
+          };
+          return prev.map((item, idx) => (idx === existingIdx ? updated : item));
+        }
+
+        const created: IntelliLinkGateway = {
+          id: rawId,
+          name: input.name?.trim() || `IntelliLink ${rawId}`,
+          farmId: input.farmId,
+          hardware: 'Raspberry Pi 3B+ · Headless Edge Gateway',
+          firmware: 'Proto-Py v1.2',
+          uplink: discovered?.wifiSsid ? 'Wi-Fi 2.4 GHz' : 'Ethernet LAN',
+          ipAddress: resolvedIp,
+          status: discovered?.piRelayOnline === false ? 'OFFLINE' : 'ONLINE',
+          hardwareUid: input.hardwareUid || discovered?.hardwareUid,
+          mdnsHost: resolvedMdns,
+          lanUrl: resolvedLanUrl,
+          cloudUrl: resolvedCloud,
+          wifiSsid: discovered?.wifiSsid,
+          wifiRssiDbm: discovered?.wifiRssiDbm ?? null,
+          setupApSsid: input.setupApSsid,
+          facilityIds: input.facilityId ? [input.facilityId] : undefined,
+        };
+        return [...prev, created];
+      });
+
+      if (input.facilityId && input.bindFacilityControllers !== false) {
+        setFarms((prev) =>
+          prev.map((farm) =>
+            farm.id !== input.farmId
+              ? farm
+              : {
+                  ...farm,
+                  facilities: farm.facilities.map((fac) =>
+                    fac.id !== input.facilityId
+                      ? fac
+                      : {
+                          ...fac,
+                          controllers: fac.controllers.map((ctrl) => ({
+                            ...ctrl,
+                            intelliLinkId: targetGatewayId,
+                          })),
+                        }
+                  ),
+                }
+          )
+        );
+      }
+
+      return { ok: true, gatewayId: targetGatewayId, resolvedLanUrl };
+    },
+    [cloudEndpointUrl, discoveredGateways]
   );
 
   const renameGateway = useCallback(
@@ -1473,6 +1742,30 @@ export function useMobileTelemetry() {
     []
   );
 
+  const farmGateways = gateways.filter(
+    (g) =>
+      g.farmId === selectedFarm?.id ||
+      selectedFarm?.facilities.some((fc) =>
+        fc.controllers.some((c) => c.intelliLinkId.toLowerCase() === g.id.toLowerCase())
+      )
+  );
+
+  const activeGateway =
+    (selectedFacility
+      ? gateways.find((g) => g.facilityIds?.includes(selectedFacility.id))
+      : undefined) ||
+    (selectedController
+      ? gateways.find((g) => g.id.toLowerCase() === selectedController.intelliLinkId.toLowerCase())
+      : undefined) ||
+    (selectedFacility?.controllers[0]
+      ? gateways.find(
+          (g) =>
+            g.id.toLowerCase() === selectedFacility.controllers[0].intelliLinkId.toLowerCase()
+        )
+      : undefined) ||
+    farmGateways[0] ||
+    gateways[0];
+
   const rescanGateway = useCallback(
     async (intelliLinkId: string): Promise<{ ok: boolean; message: string }> => {
       const now = new Date();
@@ -1482,7 +1775,11 @@ export function useMobileTelemetry() {
         try {
           const headers: Record<string, string> = {};
           if (bearerRef.current) headers.Authorization = `Bearer ${bearerRef.current}`;
-          const res = await fetch(`${validatedHttpRef.current}/api/gateway/scan`, {
+          const gwQ =
+            routeMode === 'CLOUD_RELAY' && intelliLinkId
+              ? `?gatewayId=${encodeURIComponent(intelliLinkId)}`
+              : '';
+          const res = await fetch(`${validatedHttpRef.current}/api/gateway/scan${gwQ}`, {
             method: 'POST',
             headers,
           });
@@ -1516,27 +1813,35 @@ export function useMobileTelemetry() {
       ]);
       return { ok: true, message: demoMsg };
     },
-    [connectionMode]
+    [connectionMode, routeMode]
   );
 
-  const sendGatewayPing = useCallback(async (message = 'Ping from Expo Mobile App'): Promise<boolean> => {
-    if (connectionMode === 'DEMO_SAFE' || !validatedHttpRef.current) return false;
-    try {
-      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-      if (bearerRef.current) headers.Authorization = `Bearer ${bearerRef.current}`;
-      const res = await fetch(`${validatedHttpRef.current}/api/proto/ping`, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          source: operatorProfile.email || 'mobile-app',
-          message,
-        }),
-      });
-      return res.ok;
-    } catch {
-      return false;
-    }
-  }, [connectionMode, operatorProfile.email]);
+  const sendGatewayPing = useCallback(
+    async (message = 'Ping from Expo Mobile App'): Promise<boolean> => {
+      if (connectionMode === 'DEMO_SAFE' || !validatedHttpRef.current) return false;
+      try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (bearerRef.current) headers.Authorization = `Bearer ${bearerRef.current}`;
+        const gwId = activeGateway?.id;
+        const gwQ =
+          routeMode === 'CLOUD_RELAY' && gwId
+            ? `?gatewayId=${encodeURIComponent(gwId)}`
+            : '';
+        const res = await fetch(`${validatedHttpRef.current}/api/proto/ping${gwQ}`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            source: operatorProfile.email || 'mobile-app',
+            message,
+          }),
+        });
+        return res.ok;
+      } catch {
+        return false;
+      }
+    },
+    [connectionMode, routeMode, operatorProfile.email, activeGateway?.id]
+  );
 
   const applyRecipeToFacility = useCallback(
     (farmId: string, facilityId: string, recipe: CropRecipe) => {
@@ -1578,6 +1883,9 @@ export function useMobileTelemetry() {
     selectedFarm,
     selectedFacility,
     selectedController,
+    activeGateway,
+    farmGateways,
+    discoveredGateways,
     isControllerThresholdLocked,
     selectFarm,
     selectFacility,
@@ -1587,14 +1895,17 @@ export function useMobileTelemetry() {
     renameFarm,
     deleteFarm,
     addFacility,
+    addFacilityCrop,
     renameFacility,
     deleteFacility,
     linkControllerToFacility,
     renameController,
     deleteController,
     addGateway,
+    claimGateway,
     renameGateway,
     deleteGateway,
+    discoverGatewaysFromCloud,
     updateControllerSettings,
     addYieldBatch,
     updateYieldBatch,

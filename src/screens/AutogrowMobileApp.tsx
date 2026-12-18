@@ -78,6 +78,9 @@ export const AutogrowMobileApp: React.FC = () => {
     selectedFarm,
     selectedFacility,
     selectedController,
+    activeGateway,
+    farmGateways,
+    discoveredGateways,
     isControllerThresholdLocked,
     selectFarm,
     selectFacility,
@@ -87,11 +90,14 @@ export const AutogrowMobileApp: React.FC = () => {
     renameFarm,
     deleteFarm,
     addFacility,
+    addFacilityCrop,
     renameFacility,
     deleteFacility,
     linkControllerToFacility,
     renameController,
     deleteController,
+    claimGateway,
+    discoverGatewaysFromCloud,
     updateControllerSettings,
     addYieldBatch,
     updateYieldBatch,
@@ -577,6 +583,13 @@ export const AutogrowMobileApp: React.FC = () => {
               onRescanGateway={rescanGateway}
               onRenameController={renameController}
               onDeleteController={deleteController}
+              onAddFacilityCrop={addFacilityCrop}
+              onClaimGateway={claimGateway}
+              onDiscoverGateways={discoverGatewaysFromCloud}
+              cloudEndpointUrl={cloudEndpointUrl}
+              onSelectGateway={(lanUrl, cloudUrl) => {
+                void configureConnection(lanUrl, '', cloudUrl || cloudEndpointUrl || undefined);
+              }}
             />
           )}
 
@@ -585,6 +598,7 @@ export const AutogrowMobileApp: React.FC = () => {
               farm={selectedFarm}
               facility={selectedFacility}
               gateways={gateways}
+              onAddFacilityCrop={addFacilityCrop}
               onLink={(input) => {
                 const res = linkControllerToFacility(input);
                 if (res.ok) replaceCurrentScreen('controller_detail');
@@ -1429,7 +1443,7 @@ export const AutogrowMobileApp: React.FC = () => {
               onConfigureConnection={configureConnection}
               onResetCredentials={resetToDemoMode}
               onSendPing={sendGatewayPing}
-              onScanUsb={() => rescanGateway(gateways[0]?.id || 'IL-PI-01')}
+              onScanUsb={() => rescanGateway(activeGateway?.id || gateways[0]?.id || 'IL-PI-01')}
             />
           )}
         </ScrollView>
