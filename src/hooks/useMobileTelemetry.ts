@@ -48,7 +48,7 @@ import { clearSecureConfig, loadSecureConfig, saveSecureConfig } from '../utils/
 export interface AddFarmInput {
   name: string;
   location: string;
-  crop: string;
+  crop?: string;
   template: 'starter' | 'minimal';
   starterFacilityName?: string;
 }
@@ -56,8 +56,8 @@ export interface AddFarmInput {
 export interface AddFacilityInput {
   name: string;
   type: FacilityType;
-  crop: string;
   zone?: string;
+  crop?: string;
 }
 
 export interface LinkControllerInput {
@@ -358,16 +358,13 @@ export function useMobileTelemetry() {
     (input: AddFarmInput): { ok: true; farmId: string } | { ok: false; error: string } => {
       const cleanName = input.name.trim();
       const cleanLocation = input.location.trim();
-      const cleanCrop = input.crop.trim();
+      const cleanCrop = (input.crop || '').trim();
 
       if (cleanName.length < 3) {
         return { ok: false, error: 'Enter a Farm / Place name (at least 3 characters).' };
       }
       if (!cleanLocation) {
         return { ok: false, error: 'Enter the Farm location or address.' };
-      }
-      if (!cleanCrop) {
-        return { ok: false, error: 'Enter the primary crop or growing zone focus.' };
       }
       if (farms.some((f) => f.name.toLowerCase() === cleanName.toLowerCase())) {
         return { ok: false, error: 'A farm with this name already exists.' };
@@ -465,7 +462,7 @@ export function useMobileTelemetry() {
   const renameFarm = useCallback(
     (
       farmId: string,
-      updates: { name: string; location: string; crop: string }
+      updates: { name: string; location: string; crop?: string }
     ): { ok: true } | { ok: false; error: string } => {
       const cleanName = updates.name.trim();
       if (cleanName.length < 3) {
@@ -485,7 +482,7 @@ export function useMobileTelemetry() {
               ...f,
               name: cleanName,
               location: updates.location.trim() || f.location,
-              crop: updates.crop.trim() || f.crop,
+              crop: updates.crop !== undefined ? updates.crop.trim() : f.crop,
             }
             : f
         )
@@ -531,7 +528,7 @@ export function useMobileTelemetry() {
     ): { ok: true; facilityId: string } | { ok: false; error: string } => {
       const cleanName = input.name.trim();
       const cropsList = parseCropList(input.crop);
-      const cleanCrop = cropsList[0] || 'Hydroponic Greens';
+      const cleanCrop = cropsList[0] || '';
       if (cleanName.length < 2) {
         return { ok: false, error: 'Enter a facility name (at least 2 characters).' };
       }
@@ -543,9 +540,9 @@ export function useMobileTelemetry() {
         id: `fac-${idSuffix}`,
         name: cleanName,
         type: input.type,
-        zone: input.zone?.trim() || 'New Bay',
+        zone: input.zone?.trim() || 'Zone 01',
         crop: cleanCrop,
-        crops: cropsList.length > 0 ? cropsList : [cleanCrop],
+        crops: cropsList,
         metrics: {
           ec: 1.85,
           targetEc: 1.85,
@@ -560,7 +557,7 @@ export function useMobileTelemetry() {
             id: ctrlSerial,
             label: 'Primary Controller',
             crop: cleanCrop,
-            crops: cropsList.length > 0 ? cropsList : [cleanCrop],
+            crops: cropsList,
             model: 'IntelliDose Controller',
             serial: ctrlSerial,
             intelliLinkId: farmGw.id,
@@ -614,13 +611,13 @@ export function useMobileTelemetry() {
     (
       farmId: string,
       facilityId: string,
-      updates: { name: string; crop: string; zone: string; type?: FacilityType }
+      updates: { name: string; zone: string; crop?: string; type?: FacilityType }
     ): { ok: true } | { ok: false; error: string } => {
       const cleanName = updates.name.trim();
       if (cleanName.length < 2) {
         return { ok: false, error: 'Facility name must be at least 2 characters.' };
       }
-      const cropsList = parseCropList(updates.crop);
+      const cropsList = updates.crop !== undefined ? parseCropList(updates.crop) : null;
       setFarms((prev) =>
         prev.map((f) =>
           f.id !== farmId
@@ -633,8 +630,8 @@ export function useMobileTelemetry() {
                   : {
                     ...fac,
                     name: cleanName,
-                    crop: cropsList[0] || fac.crop,
-                    crops: cropsList.length > 0 ? cropsList : fac.crops,
+                    crop: cropsList ? (cropsList[0] || fac.crop) : fac.crop,
+                    crops: cropsList && cropsList.length > 0 ? cropsList : fac.crops,
                     zone: updates.zone.trim() || fac.zone,
                     type: updates.type || fac.type,
                   }

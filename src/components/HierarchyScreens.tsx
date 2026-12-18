@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Platform, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Modal, Platform, Pressable, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import {
   CheckSquare,
   ChevronDown,
@@ -14,6 +14,7 @@ import {
   Square,
   Trash2,
   Wifi,
+  X,
 } from 'lucide-react-native';
 import { isGrowFacilityType } from '../types/telemetry';
 import type {
@@ -56,7 +57,7 @@ interface FarmsHomeViewProps {
   onOpenFarm: (farmId: string) => void;
   onRenameFarm: (
     farmId: string,
-    updates: { name: string; location: string; crop: string }
+    updates: { name: string; location: string; crop?: string }
   ) => { ok: true } | { ok: false; error: string };
   onDeleteFarm: (farmId: string) => { ok: true } | { ok: false; error: string };
 }
@@ -64,14 +65,6 @@ interface FarmsHomeViewProps {
 export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
   farms,
   attentionCount,
-  connectionMode,
-  routeMode,
-  gatewayRuntime,
-  statusBadgeText,
-  statusBadgeColor,
-  statusBadgeBg,
-  onScanGateway,
-  onSendPing,
   onOpenFarm,
   onRenameFarm,
   onDeleteFarm,
@@ -80,7 +73,6 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
   const [editingFarmId, setEditingFarmId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState('');
   const [draftLocation, setDraftLocation] = useState('');
-  const [draftCrop, setDraftCrop] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
 
   const startEdit = (farm: FarmEstate) => {
@@ -92,14 +84,12 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
     setEditingFarmId(farm.id);
     setDraftName(farm.name);
     setDraftLocation(farm.location);
-    setDraftCrop(farm.crop);
   };
 
   const saveEdit = (farmId: string) => {
     const res = onRenameFarm(farmId, {
       name: draftName,
       location: draftLocation,
-      crop: draftCrop,
     });
     if (!res.ok) {
       setEditError(res.error);
@@ -124,14 +114,6 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
       <View style={styles.rowBetweenStart}>
         <View style={{ flex: 1, minWidth: 150 }}>
           <Text style={styles.pageTitle}>My farms</Text>
-          <View style={styles.liveSubtitleRow}>
-            <View style={[styles.dotIndicator, { backgroundColor: '#15803D' }]} />
-            <Text style={styles.liveSubtitle}>
-              {connectionMode === 'DEMO_SAFE'
-                ? 'Safe Demo Telemetry Active'
-                : 'IntelliLink Live Telemetry'}
-            </Text>
-          </View>
         </View>
 
         <View style={[styles.rowGap8, { flexWrap: 'wrap' }]}>
@@ -146,11 +128,6 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
               </Text>
             </View>
           </TouchableOpacity>
-          <View style={[styles.pillBadge, { backgroundColor: statusBadgeBg }]}>
-            <Text style={[styles.pillBadgeText, { color: statusBadgeColor }]}>
-              {statusBadgeText}
-            </Text>
-          </View>
         </View>
       </View>
 
@@ -213,14 +190,6 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
           0
         );
         const hasAttention = attnCtrlCount > 0;
-        const growingFacs = farm.facilities.filter((f) => f.metrics.ec > 0);
-        const avgEc =
-          growingFacs.length > 0
-            ? (
-                growingFacs.reduce((sum, f) => sum + f.metrics.ec, 0) /
-                growingFacs.length
-              ).toFixed(2)
-            : '0.00';
 
         const blueprintFacilities = farm.facilities.map((fac) => ({
           id: fac.id,
@@ -284,13 +253,10 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
                 </TouchableOpacity>
               </View>
 
-              <Text style={styles.mutedSmall}>{farm.crop}</Text>
-
               <View style={styles.farmCardFooter}>
                 <Text style={styles.farmMeta}>
                   {farm.facilities.length}{' '}
-                  {farm.facilities.length === 1 ? 'Facility' : 'Facilities'} · {ctrlCount} Ctrl · Avg EC{' '}
-                  <Text style={styles.farmEcStrong}>{avgEc} mS</Text>
+                  {farm.facilities.length === 1 ? 'Facility' : 'Facilities'} · {ctrlCount} Ctrl
                 </Text>
                 <View style={styles.drillBadge}>
                   <Text style={styles.drillBadgeText}>Facilities</Text>
@@ -309,23 +275,19 @@ export const FarmsHomeView: React.FC<FarmsHomeViewProps> = ({
                   gap: 6,
                 }}
               >
-                <Text style={styles.inputLabel}>Rename Farm / Edit Details</Text>
+                <Text style={styles.inputLabel}>Rename Farm / Place</Text>
+                <Text style={styles.mutedSmall}>Name:</Text>
                 <TextInput
                   value={draftName}
                   onChangeText={setDraftName}
                   placeholder="Farm Estate Name"
                   style={styles.textInput}
                 />
+                <Text style={styles.mutedSmall}>Place:</Text>
                 <TextInput
                   value={draftLocation}
                   onChangeText={setDraftLocation}
-                  placeholder="Location"
-                  style={styles.textInput}
-                />
-                <TextInput
-                  value={draftCrop}
-                  onChangeText={setDraftCrop}
-                  placeholder="Primary Crop"
+                  placeholder="Place / Location"
                   style={styles.textInput}
                 />
                 {editError && <Text style={styles.errorText}>{editError}</Text>}
@@ -370,7 +332,7 @@ interface FacilitiesListViewProps {
   onRenameFacility: (
     farmId: string,
     facilityId: string,
-    updates: { name: string; crop: string; zone: string; type?: FacilityType }
+    updates: { name: string; zone: string; crop?: string; type?: FacilityType }
   ) => { ok: true } | { ok: false; error: string };
   onDeleteFacility: (
     farmId: string,
@@ -388,13 +350,12 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
   onDeleteFacility,
 }) => {
   const [facName, setFacName] = useState('');
-  const [facCrop, setFacCrop] = useState(farm.crop);
+  const [facZone, setFacZone] = useState('');
   const [facType, setFacType] = useState<FacilityType>('greenhouse');
   const [facErr, setFacErr] = useState<string | null>(null);
 
   const [editingFacId, setEditingFacId] = useState<string | null>(null);
   const [draftFacName, setDraftFacName] = useState('');
-  const [draftFacCrop, setDraftFacCrop] = useState('');
   const [draftFacZone, setDraftFacZone] = useState('');
   const [editFacErr, setEditFacErr] = useState<string | null>(null);
 
@@ -407,14 +368,15 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
     setFacErr(null);
     const res = onAddFacility(farm.id, {
       name: facName,
-      crop: facCrop,
       type: facType,
+      zone: facZone,
     });
     if (!res.ok) {
       setFacErr(res.error);
       return;
     }
     setFacName('');
+    setFacZone('');
     onCloseNewFacForm();
   };
 
@@ -426,16 +388,12 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
     }
     setEditingFacId(fac.id);
     setDraftFacName(fac.name);
-    setDraftFacCrop(
-      fac.crops && fac.crops.length > 0 ? fac.crops.join(', ') : fac.crop
-    );
     setDraftFacZone(fac.zone);
   };
 
   const saveEditFac = (facId: string) => {
     const res = onRenameFacility(farm.id, facId, {
       name: draftFacName,
-      crop: draftFacCrop,
       zone: draftFacZone,
     });
     if (!res.ok) {
@@ -459,82 +417,112 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
   return (
     <View style={styles.screenGap}>
       <View>
-        <View style={styles.rowBetweenStart}>
-          <Text style={[styles.sectionHeading, { flex: 1, minWidth: 150 }]}>{farm.name}</Text>
-          <View style={[styles.pillBadge, { backgroundColor: '#DCFCE7' }]}>
-            <Text style={[styles.pillBadgeText, { color: '#15803D' }]}>
-              FACILITIES
-            </Text>
-          </View>
-        </View>
+        <Text style={styles.sectionHeading}>Facilities</Text>
         <Text style={styles.mutedSmall}>
-          {farm.location} · {farm.facilities.length}{' '}
+          {farm.name} · {farm.facilities.length}{' '}
           {farm.facilities.length === 1 ? 'Facility' : 'Facilities'} · {totalControllers}{' '}
           Controllers
         </Text>
       </View>
 
-      {showNewFacForm && (
-        <View style={styles.whiteCard}>
-          <Text style={[styles.cardSubTitle, { color: '#111827' }]}>
-            New Facility in {farm.name}
-          </Text>
-          <Text style={styles.inputLabel}>Facility Name *</Text>
-          <TextInput
-            value={facName}
-            onChangeText={setFacName}
-            placeholder="e.g. Venlo Bay 03 · Nursery Expansion"
-            placeholderTextColor="#9CA3AF"
-            style={styles.textInput}
-          />
-          <Text style={[styles.inputLabel, { marginTop: 8 }]}>Facility Type</Text>
-          <View style={styles.presetRow}>
-            {(['greenhouse', 'polyhouse', 'beds', 'silos'] as const).map((t) => (
-              <TouchableOpacity
-                key={t}
-                style={[styles.presetBtn, facType === t && styles.presetBtnActive]}
-                onPress={() => setFacType(t)}
-              >
-                <Text
-                  style={[
-                    styles.presetText,
-                    facType === t && styles.presetTextActive,
-                  ]}
-                >
-                  {FACILITY_TYPE_LABELS[t].split(' ')[0]}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-          <Text style={[styles.inputLabel, { marginTop: 8 }]}>
-            Crop(s) / Usage (Comma-separated for multiple crops)
-          </Text>
-          <TextInput
-            value={facCrop}
-            onChangeText={setFacCrop}
-            placeholder="e.g. Sweet Basil, Butter Lettuce"
-            placeholderTextColor="#9CA3AF"
-            style={styles.textInput}
-          />
-          {facErr && <Text style={styles.errorText}>{facErr}</Text>}
-          <TouchableOpacity
-            style={[styles.primaryDarkBtn, { marginTop: 10 }]}
-            onPress={handleCreateFacility}
+      <Modal
+        transparent
+        visible={showNewFacForm}
+        animationType="none"
+        onRequestClose={onCloseNewFacForm}
+      >
+        <Pressable
+          style={styles.modalBackdrop}
+          onPress={onCloseNewFacForm}
+        >
+          <Pressable
+            style={[styles.modalBox, { gap: 8 }]}
+            onPress={(e) => e.stopPropagation()}
           >
-            <Text style={styles.primaryDarkBtnText}>Save Facility</Text>
-          </TouchableOpacity>
-        </View>
-      )}
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+              <Text style={[styles.modalTitle, { flex: 1, minWidth: 0 }]}>
+                New Facility in {farm.name}
+              </Text>
+              <TouchableOpacity onPress={onCloseNewFacForm} style={{ paddingTop: 2 }}>
+                <X size={18} color="#4B5563" />
+              </TouchableOpacity>
+            </View>
+
+            <Text style={styles.inputLabel}>Facility Name *</Text>
+            <TextInput
+              value={facName}
+              onChangeText={setFacName}
+              placeholder="e.g. Venlo Bay 03 · Nursery Expansion"
+              placeholderTextColor="#9CA3AF"
+              style={styles.textInput}
+            />
+
+            <Text style={[styles.inputLabel, { marginTop: 4 }]}>Facility Type</Text>
+            <View style={styles.presetRow}>
+              {(['greenhouse', 'polyhouse', 'beds', 'silos'] as const).map((t) => (
+                <TouchableOpacity
+                  key={t}
+                  style={[styles.presetBtn, facType === t && styles.presetBtnActive]}
+                  onPress={() => setFacType(t)}
+                >
+                  <Text
+                    style={[
+                      styles.presetText,
+                      facType === t && styles.presetTextActive,
+                    ]}
+                  >
+                    {FACILITY_TYPE_LABELS[t].split(' ')[0]}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            <Text style={[styles.inputLabel, { marginTop: 4 }]}>Zone</Text>
+            <TextInput
+              value={facZone}
+              onChangeText={setFacZone}
+              placeholder="e.g. Zone 03 · North Wing"
+              placeholderTextColor="#9CA3AF"
+              style={styles.textInput}
+            />
+
+            {facErr && <Text style={styles.errorText}>{facErr}</Text>}
+
+            <View style={[styles.actionPairRow, { marginTop: 6 }]}>
+              <TouchableOpacity
+                style={[styles.secondaryOutlineBtn, { flex: 1, marginTop: 0 }]}
+                onPress={onCloseNewFacForm}
+              >
+                <Text style={styles.secondaryOutlineText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.primaryEmeraldBtn, { flex: 1 }]}
+                onPress={handleCreateFacility}
+              >
+                <Text style={styles.primaryDarkBtnText}>Save Facility</Text>
+              </TouchableOpacity>
+            </View>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {farm.facilities.map((fac) => {
         const attnCountFac = fac.controllers.filter(
           (c) => c.status === 'ATTENTION' || c.alarmConfigured === false
         ).length;
-        const gwCountFac = new Set(
-          fac.controllers.map((c) => c.intelliLinkId).filter(Boolean)
-        ).size;
+        const ctrlCropList = Array.from(
+          new Set(
+            fac.controllers.flatMap((c) =>
+              c.crops && c.crops.length > 0 ? c.crops : c.crop ? [c.crop] : []
+            )
+          )
+        );
         const facCropsLabel =
-          fac.crops && fac.crops.length > 0 ? fac.crops.join(', ') : fac.crop;
+          ctrlCropList.length > 0
+            ? ctrlCropList.join(', ')
+            : fac.crops && fac.crops.length > 0
+              ? fac.crops.join(', ')
+              : fac.crop;
         const hasAttention = attnCountFac > 0;
         const isEditing = editingFacId === fac.id;
         return (
@@ -556,28 +544,18 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
                     {fac.name}
                   </Text>
                 </View>
-                <View style={styles.rowGap8}>
-                  {hasAttention && (
-                    <View style={[styles.pillBadge, { backgroundColor: '#FEF3C7' }]}>
-                      <Text style={[styles.pillBadgeText, { color: '#B45309' }]}>
-                        {attnCountFac} ATTENTION
-                      </Text>
-                    </View>
-                  )}
-                  <Text
-                    style={{
-                      fontSize: 12,
-                      fontWeight: '800',
-                      color: hasAttention ? '#D97706' : '#15803D',
-                    }}
-                  >
-                    {fac.metrics.ec.toFixed(2)} mS
-                  </Text>
-                </View>
+                {hasAttention && (
+                  <View style={[styles.pillBadge, { backgroundColor: '#FEF3C7' }]}>
+                    <Text style={[styles.pillBadgeText, { color: '#B45309' }]}>
+                      {attnCountFac} ATTENTION
+                    </Text>
+                  </View>
+                )}
               </View>
 
               <Text style={styles.mutedSmall}>
-                {FACILITY_TYPE_LABELS[fac.type]} · {fac.zone} · {facCropsLabel}
+                {FACILITY_TYPE_LABELS[fac.type]} · {fac.zone}
+                {facCropsLabel ? ` · ${facCropsLabel}` : ''}
               </Text>
 
               <View style={styles.farmCardFooter}>
@@ -594,9 +572,7 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
                 </TouchableOpacity>
 
                 <View style={styles.drillBadge}>
-                  <Text style={styles.drillBadgeText}>
-                    {gwCountFac} IntelliLink · {fac.controllers.length} Devices
-                  </Text>
+                  <Text style={styles.drillBadgeText}>Device Link</Text>
                   <ChevronRight size={12} color="#34D399" />
                 </View>
               </View>
@@ -612,24 +588,29 @@ export const FacilitiesListView: React.FC<FacilitiesListViewProps> = ({
                   gap: 6,
                 }}
               >
-                <Text style={styles.inputLabel}>Rename Facility / Edit Zone & Crops</Text>
+                <Text style={styles.inputLabel}>Rename Facility / Edit Zone</Text>
+                <Text style={styles.mutedSmall}>Name:</Text>
                 <TextInput
                   value={draftFacName}
                   onChangeText={setDraftFacName}
                   placeholder="Facility Name"
                   style={styles.textInput}
                 />
+                <Text style={styles.mutedSmall}>Zone:</Text>
                 <TextInput
                   value={draftFacZone}
                   onChangeText={setDraftFacZone}
                   placeholder="Zone"
                   style={styles.textInput}
                 />
+                <Text style={styles.mutedSmall}>Crop:</Text>
                 <TextInput
-                  value={draftFacCrop}
-                  onChangeText={setDraftFacCrop}
-                  placeholder="Crop(s) (comma-separated for multiple)"
-                  style={styles.textInput}
+                  value={facCropsLabel || 'Assigned via Device Link'}
+                  editable={false}
+                  style={[
+                    styles.textInput,
+                    { backgroundColor: '#F3F4F6', color: '#6B7280' },
+                  ]}
                 />
                 {editFacErr && <Text style={styles.errorText}>{editFacErr}</Text>}
                 <View style={[styles.actionPairRow, { marginTop: 4 }]}>
@@ -888,17 +869,9 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
   return (
     <View style={styles.screenGap}>
       <View>
-        <View style={styles.rowBetweenCenter}>
-          <Text style={[styles.sectionHeading, { flex: 1, minWidth: 130 }]}>Device Link</Text>
-          <View style={[styles.pillBadge, { backgroundColor: '#DCFCE7' }]}>
-            <Text style={[styles.pillBadgeText, { color: '#15803D' }]}>
-              DEVICE LINK
-            </Text>
-          </View>
-        </View>
+        <Text style={styles.sectionHeading}>Device Link</Text>
         <Text style={styles.mutedSmall}>
-          {farm.name} › {facility.name} · {facilityGateways.length}{' '}
-          {facilityGateways.length === 1 ? 'IntelliLink' : 'IntelliLinks'}
+          {farm.name} › {facility.name}
         </Text>
       </View>
 
@@ -1431,7 +1404,6 @@ export const AddFarmView: React.FC<AddFarmViewProps> = ({
 }) => {
   const [name, setName] = useState('');
   const [location, setLocation] = useState('');
-  const [crop, setCrop] = useState('');
   const [starterFacilityName, setStarterFacilityName] = useState(
     'Venlo Bay 01 · Starter Glasshouse'
   );
@@ -1443,7 +1415,6 @@ export const AddFarmView: React.FC<AddFarmViewProps> = ({
     const res = onCreateFarm({
       name,
       location,
-      crop,
       template,
       starterFacilityName,
     });
@@ -1482,15 +1453,6 @@ export const AddFarmView: React.FC<AddFarmViewProps> = ({
           value={location}
           onChangeText={setLocation}
           placeholder="e.g. Kluang, Johor"
-          placeholderTextColor="#9CA3AF"
-          style={styles.textInput}
-        />
-
-        <Text style={[styles.inputLabel, { marginTop: 10 }]}>Primary Crop *</Text>
-        <TextInput
-          value={crop}
-          onChangeText={setCrop}
-          placeholder="e.g. Sweet Basil & Butterhead Lettuce"
           placeholderTextColor="#9CA3AF"
           style={styles.textInput}
         />

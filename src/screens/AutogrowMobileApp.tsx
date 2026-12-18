@@ -447,13 +447,7 @@ export const AutogrowMobileApp: React.FC = () => {
         return {
           open: showAddFacilityForm,
           label: showAddFacilityForm ? 'Close Add Facility Form' : 'Add Facility',
-          onPress: () => {
-            setShowAddFacilityForm((v) => {
-              const next = !v;
-              if (next) scrollRef.current?.scrollTo({ y: 0, animated: true });
-              return next;
-            });
-          },
+          onPress: () => setShowAddFacilityForm((v) => !v),
         };
       case 'controllers':
         return {
@@ -1077,7 +1071,7 @@ export const AutogrowMobileApp: React.FC = () => {
                     <Text style={styles.monoSmall}>
                       OUT-1: Nutrient A · OUT-2: Nutrient B · OUT-3: Acid · OUT-4: Irrigation Valve
                     </Text>
-                  <Text style={styles.monoSmall}>
+                    <Text style={styles.monoSmall}>
                       IN: {selectedController.sensors.map((s) => `${s.pin}=${s.type.toUpperCase()}`).join(' · ')}
                     </Text>
 
