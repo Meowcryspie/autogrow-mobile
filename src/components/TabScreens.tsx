@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Linking, Platform, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { hasNativeCameraDriver, LATEST_CAMERA_APK_URL } from './QrScannerModal';
 import {
@@ -1317,8 +1317,17 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [profileErr, setProfileErr] = useState<string | null>(null);
 
   const [showTechLink, setShowTechLink] = useState(false);
+  const [showAdvancedCloud, setShowAdvancedCloud] = useState(false);
   const [urlInput, setUrlInput] = useState(endpointUrl);
   const [cloudUrlInput, setCloudUrlInput] = useState(cloudEndpointUrl);
+
+  useEffect(() => {
+    setUrlInput(endpointUrl);
+  }, [endpointUrl]);
+
+  useEffect(() => {
+    setCloudUrlInput(cloudEndpointUrl);
+  }, [cloudEndpointUrl]);
   const [tokenInput, setTokenInput] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
@@ -1347,16 +1356,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const handleSaveEdge = async () => {
     setErrorMsg(null);
     setStatusMsg(null);
-    const res = await onConfigureConnection(urlInput, tokenInput, cloudUrlInput);
+    const activeCloud = showAdvancedCloud ? cloudUrlInput.trim() : '';
+    const res = await onConfigureConnection(urlInput, showAdvancedCloud ? tokenInput : '', activeCloud);
     if (!res.ok) {
       setErrorMsg(res.error);
       return;
     }
     setTokenInput('');
+    if (!showAdvancedCloud) setCloudUrlInput('');
     setStatusMsg(
-      urlInput.trim() || cloudUrlInput.trim()
-        ? 'Dual-mode gateway configuration saved & connected.'
-        : 'Switched to Safe Demo Simulation Mode.'
+      urlInput.trim() || activeCloud
+        ? 'Connected live to IntelliLink Pi.'
+        : 'Disconnected. No live Pi IP saved.'
     );
   };
 
@@ -1366,7 +1377,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setCloudUrlInput('');
     setTokenInput('');
     setErrorMsg(null);
-    setStatusMsg('Credentials cleared. Running in Safe Demo Mode.');
+    setStatusMsg('Saved Pi IP cleared. Not connected.');
   };
 
   const handleCheckOtaUpdate = async () => {
@@ -1630,75 +1641,89 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         </View>
       </View>
 
-      {/* Collapsed Technician / Server Link Settings */}
+      {/* Direct IntelliLink Pi Connection */}
       <View style={styles.whiteCard}>
         <TouchableOpacity
           style={styles.rowBetweenCenter}
           onPress={() => setShowTechLink((v) => !v)}
         >
           <View style={[styles.rowGap8, { flex: 1, minWidth: 0 }]}>
-            <ShieldCheck size={16} color="#4B5563" />
+            <ShieldCheck size={16} color={connectionMode === 'CONNECTED' ? '#15803D' : '#4B5563'} />
             <Text style={{ fontSize: 12.5, fontWeight: '700', color: '#374151', flex: 1, flexShrink: 1 }}>
-              Advanced · Site Technician Server Link
+              IntelliLink Pi Connection
             </Text>
           </View>
           <Text style={{ fontSize: 11, fontWeight: '700', color: '#15803D', flexShrink: 0 }}>
-            {showTechLink ? 'Hide' : 'Show'}
+            {showTechLink ? 'Hide' : 'Configure'}
           </Text>
         </TouchableOpacity>
 
         {showTechLink && (
           <View style={{ marginTop: 10 }}>
             <Text style={{ fontSize: 11, color: '#4B5563', lineHeight: 16, marginBottom: 8 }}>
-              On-Site Direct LAN is tried first (~1s). When away from the farm, the app automatically switches to your Cloud Server URL.
+              Enter your Raspberry Pi IP address on the same Wi-Fi / hotspot to connect directly.
             </Text>
 
             <View style={[styles.presetRow, { marginBottom: 8 }]}>
               <TouchableOpacity
                 style={styles.presetBtn}
-                onPress={() => setUrlInput('http://10.60.23.236:8080')}
+                onPress={() => {
+                  setUrlInput('10.60.23.237');
+                  setErrorMsg(null);
+                }}
               >
-                <Text style={styles.presetText}>Use Pi (10.60.23.236:8080)</Text>
+                <Text style={styles.presetText}>Fill Test Pi IP (10.60.23.237)</Text>
               </TouchableOpacity>
             </View>
 
-            <Text style={styles.inputLabel}>1. On-Site Direct Pi URL (Farm Wi-Fi / Hotspot)</Text>
+            <Text style={styles.inputLabel}>IntelliLink Pi IP Address</Text>
             <TextInput
               value={urlInput}
               onChangeText={setUrlInput}
-              placeholder="https://edge.yourfarm.com or http://192.168.1.50:8080"
+              placeholder="e.g. 10.60.23.237"
               placeholderTextColor="#9CA3AF"
               autoCapitalize="none"
               autoCorrect={false}
               style={styles.textInput}
             />
 
-            <Text style={[styles.inputLabel, { marginTop: 10 }]}>
-              2. Off-Site Cloud Server URL (Optional Fallback)
-            </Text>
-            <TextInput
-              value={cloudUrlInput}
-              onChangeText={setCloudUrlInput}
-              placeholder="https://api.autogrow.my or http://10.60.23.229:8090"
-              placeholderTextColor="#9CA3AF"
-              autoCapitalize="none"
-              autoCorrect={false}
-              style={styles.textInput}
-            />
+            <TouchableOpacity
+              onPress={() => setShowAdvancedCloud((v) => !v)}
+              style={{ marginTop: 10, alignSelf: 'flex-start' }}
+            >
+              <Text style={{ fontSize: 11, fontWeight: '700', color: '#475569' }}>
+                {showAdvancedCloud ? '▾ Hide Optional Cloud Relay / Token' : '▸ Optional Cloud Relay / Token'}
+              </Text>
+            </TouchableOpacity>
 
-            <Text style={[styles.inputLabel, { marginTop: 10 }]}>
-              Technician API Bearer Token {hasToken ? '(Saved in Vault)' : '(Optional)'}
-            </Text>
-            <TextInput
-              value={tokenInput}
-              onChangeText={setTokenInput}
-              placeholder="Paste bearer token"
-              placeholderTextColor="#9CA3AF"
-              secureTextEntry
-              autoCapitalize="none"
-              autoCorrect={false}
-              style={styles.textInput}
-            />
+            {showAdvancedCloud && (
+              <View style={{ marginTop: 6 }}>
+                <Text style={styles.inputLabel}>Remote Cloud Relay URL (Optional)</Text>
+                <TextInput
+                  value={cloudUrlInput}
+                  onChangeText={setCloudUrlInput}
+                  placeholder="https://api.autogrow.my"
+                  placeholderTextColor="#9CA3AF"
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={styles.textInput}
+                />
+
+                <Text style={[styles.inputLabel, { marginTop: 10 }]}>
+                  API Bearer Token {hasToken ? '(Saved)' : '(Optional)'}
+                </Text>
+                <TextInput
+                  value={tokenInput}
+                  onChangeText={setTokenInput}
+                  placeholder="Paste bearer token"
+                  placeholderTextColor="#9CA3AF"
+                  secureTextEntry
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  style={styles.textInput}
+                />
+              </View>
+            )}
 
             {connectionMode !== 'DEMO_SAFE' && gatewayRuntime && (
               <View style={{ marginTop: 10, padding: 10, borderRadius: 8, backgroundColor: '#0F172A', gap: 4 }}>
@@ -1743,12 +1768,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               onPress={handleSaveEdge}
             >
               <Wifi size={15} color="#34D399" />
-              <Text style={styles.primaryDarkBtnText}>Save & Connect Safely</Text>
+              <Text style={styles.primaryDarkBtnText}>Connect to Pi</Text>
             </TouchableOpacity>
 
             <TouchableOpacity style={styles.secondaryOutlineBtn} onPress={handleWipe}>
               <Text style={styles.secondaryOutlineText}>
-                Wipe Credentials & Use Safe Demo
+                Disconnect / Clear Saved IP
               </Text>
             </TouchableOpacity>
           </View>

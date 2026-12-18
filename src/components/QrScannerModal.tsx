@@ -24,6 +24,7 @@ export interface QrScannerModalProps {
   placeholder: string;
   sampleLabel?: string;
   samplePayload?: string;
+  sampleFillOnly?: boolean;
   onScanned: (rawPayload: string) => { ok: boolean; error?: string } | Promise<{ ok: boolean; error?: string }>;
   onClose: () => void;
 }
@@ -92,6 +93,7 @@ export function QrScannerModal({
   placeholder,
   sampleLabel,
   samplePayload,
+  sampleFillOnly = false,
   onScanned,
   onClose,
 }: QrScannerModalProps) {
@@ -426,7 +428,10 @@ export function QrScannerModal({
                     disabled={isConnecting}
                     onPress={() => {
                       setManualText(samplePayload);
-                      void submitPayload(samplePayload);
+                      setFeedbackError(null);
+                      if (!sampleFillOnly) {
+                        void submitPayload(samplePayload);
+                      }
                     }}
                     style={[
                       styles.secondaryOutlineBtn,

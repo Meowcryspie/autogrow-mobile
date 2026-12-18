@@ -208,7 +208,7 @@ export function parseGatewayQrPayload(raw: string): ParsedQrGatewayPayload {
 
   return {
     ok: false,
-    error: 'Unrecognized input. Enter Pi IP (e.g. 10.60.23.236), AG-GW|id=..., or Gateway ID.',
+    error: 'Unrecognized input. Enter Pi IP (e.g. 10.60.23.237), AG-GW|id=..., or Gateway ID.',
   };
 }
 

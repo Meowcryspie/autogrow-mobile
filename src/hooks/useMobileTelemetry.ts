@@ -1000,7 +1000,7 @@ export function useMobileTelemetry() {
           ok: false,
           gateways: [],
           updatedCount: 0,
-          error: 'Enter or configure a Cloud Relay URL first (e.g. http://192.168.1.50:8090).',
+          error: 'Enter or configure a Cloud Relay URL first.',
         };
       }
       try {

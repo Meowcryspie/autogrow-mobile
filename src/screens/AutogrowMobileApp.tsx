@@ -387,7 +387,7 @@ export const AutogrowMobileApp: React.FC = () => {
         ? 'CONNECTING...'
         : connectionMode === 'OFFLINE'
           ? 'PI OFFLINE'
-          : 'SAFE DEMO MODE';
+          : 'NOT CONNECTED';
 
   const statusBadgeColor =
     connectionMode === 'CONNECTED'
@@ -1991,39 +1991,46 @@ export const AutogrowMobileApp: React.FC = () => {
         visible={showGatewayQrModal}
         title="Pair IntelliLink Gateway"
         subtitle={`Scan AG-GW QR or enter Pi IP to connect live to ${selectedFacility.name}.`}
-        placeholder="e.g. 10.60.23.236 or AG-GW|id=intellilink-qcil0321061|lan=http://10.60.23.236:8080"
-        sampleLabel="Load Demo Pi QR"
-        samplePayload={buildGatewayQrPayload({
-          gatewayId: 'intellilink-qcil0321061',
-          hardwareUid: '258b62dce9fdef989d52817c9d29ad3d',
-          mdnsHost: 'intellilink-qcil0321061.local',
-          lanUrl: 'http://10.60.23.236:8080',
-          cloudUrl: cloudEndpointUrl || undefined,
-          setupApSsid: 'IntelliLink-Setup-061',
-          setupApPassword: 'raspberry',
-        })}
+        placeholder="e.g. 10.60.23.237 or AG-GW|id=intellilink-qcil0321061|lan=http://10.60.23.237:8080"
+        sampleLabel="Fill Test Pi IP (10.60.23.237)"
+        samplePayload="10.60.23.237"
+        sampleFillOnly
         onScanned={async (raw) => {
           const parsed = parseGatewayQrPayload(raw);
           if (!parsed.ok || !parsed.gatewayId) {
             return { ok: false, error: parsed.error || 'Unrecognized IntelliLink QR or IP.' };
           }
-          const targetLan = parsed.lanUrl || '';
-          const targetCloud = parsed.cloudUrl || cloudEndpointUrl || '';
-          if (!targetLan && !targetCloud) {
+          let activeLan = parsed.lanUrl || '';
+          const targetCloud = parsed.cloudUrl || '';
+          if (!activeLan && !targetCloud) {
             return { ok: false, error: 'No Pi IP / LAN URL or Cloud Server URL found in payload.' };
           }
-          const connRes = await configureConnection(targetLan, '', targetCloud, parsed.gatewayId);
+          let connRes = await configureConnection(activeLan, '', targetCloud, parsed.gatewayId);
+          if (
+            !connRes.ok &&
+            parsed.mdnsHost &&
+            activeLan &&
+            !activeLan.toLowerCase().includes(parsed.mdnsHost.toLowerCase())
+          ) {
+            const mdnsUrl = `http://${parsed.mdnsHost}:8080`;
+            const mdnsRes = await configureConnection(mdnsUrl, '', targetCloud, parsed.gatewayId);
+            if (mdnsRes.ok) {
+              connRes = mdnsRes;
+              activeLan = mdnsUrl;
+            }
+          }
           if (!connRes.ok) {
             return { ok: false, error: connRes.error };
           }
+          const resolvedGatewayId = connRes.gatewayId || parsed.gatewayId;
           return claimGateway({
-            gatewayId: parsed.gatewayId,
-            name: parsed.name,
+            gatewayId: resolvedGatewayId,
+            name: parsed.name || (resolvedGatewayId.startsWith('intellilink-') ? `IntelliLink ${resolvedGatewayId}` : undefined),
             farmId: selectedFarm.id,
             facilityId: selectedFacility.id,
             hardwareUid: parsed.hardwareUid,
-            mdnsHost: parsed.mdnsHost,
-            lanUrl: parsed.lanUrl,
+            mdnsHost: parsed.mdnsHost || `${resolvedGatewayId}.local`,
+            lanUrl: activeLan,
             cloudUrl: parsed.cloudUrl,
             setupApSsid: parsed.setupApSsid,
             bindFacilityControllers: false,
@@ -2061,7 +2068,7 @@ export const AutogrowMobileApp: React.FC = () => {
                 .{'\n\n'}
                 Mode:{' '}
                 {connectionMode === 'DEMO_SAFE'
-                  ? 'Simulated Demo (Zero live dosing)'
+                  ? 'Offline preview (Not connected to live Pi)'
                   : `Live Edge (${endpointUrl})`}
                 .
               </Text>

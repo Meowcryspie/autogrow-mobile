@@ -55,14 +55,25 @@ export interface ValidatedEndpoint {
 export function validateEdgeEndpoint(rawInput: string): ValidatedEndpoint {
   const trimmed = rawInput.trim();
   if (!trimmed) {
-    return { valid: false, error: 'Please enter a valid Edge Server URL.' };
+    return { valid: false, error: 'Please enter a valid Pi IP or Edge Server URL.' };
+  }
+
+  let normalizedInput = trimmed;
+  if (!/^https?:\/\//i.test(normalizedInput)) {
+    const hostCandidate = normalizedInput.split(/[/:?#]/)[0];
+    if (isPrivateOrLoopbackHost(hostCandidate)) {
+      const hasPort = /:\d+(?:$|[/?#])/.test(normalizedInput);
+      normalizedInput = hasPort || normalizedInput.includes('/')
+        ? `http://${normalizedInput}`
+        : `http://${normalizedInput}:8080`;
+    }
   }
 
   let parsed: URL;
   try {
-    parsed = new URL(trimmed);
+    parsed = new URL(normalizedInput);
   } catch {
-    return { valid: false, error: 'Malformed URL. Example: https://edge.myfarm.com' };
+    return { valid: false, error: 'Invalid IP or URL. Example: 10.60.23.237 or https://edge.myfarm.com' };
   }
 
   if (parsed.username || parsed.password) {
