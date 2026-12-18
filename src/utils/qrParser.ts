@@ -31,17 +31,16 @@ function normalizeGatewayHostOrUrl(rawValue: string | undefined, defaultPort = 8
   const trimmed = rawValue.trim().replace(/\/+$/, '');
   if (!trimmed) return {};
   const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
-  try {
-    const parsed = new URL(withScheme);
-    const portPart = parsed.port ? `:${parsed.port}` : parsed.protocol === 'http:' ? `:${defaultPort}` : '';
-    const origin = `${parsed.protocol}//${parsed.hostname}${portPart}`;
-    return {
-      url: origin,
-      host: parsed.hostname,
-    };
-  } catch {
-    return {};
-  }
+  const match = /^(https?):\/\/(\[[^\]]+\]|[^/:?#]+)(?::(\d+))?/i.exec(withScheme);
+  if (!match) return {};
+  const proto = match[1].toLowerCase();
+  const host = match[2];
+  const port = match[3] || (proto === 'http' ? String(defaultPort) : '');
+  const portPart = port ? `:${port}` : '';
+  return {
+    url: `${proto}://${host}${portPart}`,
+    host,
+  };
 }
 
 export function buildGatewayQrPayload(opts: {

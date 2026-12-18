@@ -8,7 +8,8 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
+import { requireOptionalNativeModule } from 'expo';
+import type { BarcodeScanningResult } from 'expo-camera';
 import { AlertTriangle, Camera, QrCode, RefreshCw, X } from 'lucide-react-native';
 import { mobileStyles as styles } from '../styles/mobileStyles';
 
@@ -23,6 +24,54 @@ export interface QrScannerModalProps {
   onClose: () => void;
 }
 
+interface CameraErrorBoundaryState {
+  hasError: boolean;
+  message: string;
+}
+
+class CameraViewErrorBoundary extends React.Component<
+  { children: React.ReactNode; onError: (msg: string) => void },
+  CameraErrorBoundaryState
+> {
+  state: CameraErrorBoundaryState = { hasError: false, message: '' };
+
+  static getDerivedStateFromError(err: Error): CameraErrorBoundaryState {
+    return { hasError: true, message: err?.message || 'Camera module failed to render.' };
+  }
+
+  componentDidCatch(err: Error) {
+    this.props.onError(err?.message || 'Camera module failed to render.');
+  }
+
+  render() {
+    if (this.state.hasError) return null;
+    return this.props.children;
+  }
+}
+
+function loadExpoCameraSafe(): {
+  CameraView: React.ComponentType<any>;
+  Camera: {
+    getCameraPermissionsAsync: () => Promise<{ granted: boolean }>;
+    requestCameraPermissionsAsync: () => Promise<{ granted: boolean }>;
+  };
+} | null {
+  try {
+    if (Platform.OS !== 'web' && !requireOptionalNativeModule('ExpoCamera')) {
+      return null;
+    }
+    // Lazy require avoids crashing older OTA APKs compiled without ExpoCamera native code.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const mod = require('expo-camera');
+    if (mod && mod.CameraView && mod.Camera) {
+      return mod;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export function QrScannerModal({
   visible,
   title,
@@ -33,7 +82,8 @@ export function QrScannerModal({
   onScanned,
   onClose,
 }: QrScannerModalProps) {
-  const [permission, requestPermission] = useCameraPermissions();
+  const [cameraModule, setCameraModule] = useState<ReturnType<typeof loadExpoCameraSafe>>(null);
+  const [hasPermission, setHasPermission] = useState<boolean | null>(null);
   const [manualText, setManualText] = useState('');
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
@@ -42,14 +92,48 @@ export function QrScannerModal({
   const processingRef = useRef(false);
 
   useEffect(() => {
-    if (visible) {
-      setFeedbackError(null);
-      setCameraError(null);
-      setScanLocked(false);
-      setCameraEnabled(true);
-      processingRef.current = false;
+    if (!visible) return;
+    let active = true;
+    setFeedbackError(null);
+    setCameraError(null);
+    setScanLocked(false);
+    setCameraEnabled(true);
+    processingRef.current = false;
+
+    const mod = loadExpoCameraSafe();
+    setCameraModule(mod);
+    if (!mod) {
+      setHasPermission(false);
+      setCameraError(
+        Platform.OS === 'web'
+          ? 'Camera preview unavailable — paste QR payload below.'
+          : 'Live camera QR requires installing the new APK build. Paste QR payload below for now.'
+      );
+      return;
     }
+
+    mod.Camera.getCameraPermissionsAsync()
+      .then((res) => {
+        if (active) setHasPermission(Boolean(res?.granted));
+      })
+      .catch(() => {
+        if (active) setHasPermission(false);
+      });
+
+    return () => {
+      active = false;
+    };
   }, [visible]);
+
+  const requestCameraAccess = async () => {
+    if (!cameraModule) return;
+    try {
+      const res = await cameraModule.Camera.requestCameraPermissionsAsync();
+      setHasPermission(Boolean(res?.granted));
+    } catch {
+      setCameraError('Could not request camera permission on this device.');
+    }
+  };
 
   const submitPayload = async (raw: string) => {
     const clean = raw.trim();
@@ -86,7 +170,10 @@ export function QrScannerModal({
     processingRef.current = false;
   };
 
-  const canRenderCamera = Boolean(permission?.granted && cameraEnabled && !cameraError);
+  const CameraViewComp = cameraModule?.CameraView;
+  const canRenderCamera = Boolean(
+    CameraViewComp && hasPermission && cameraEnabled && !cameraError
+  );
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -114,7 +201,7 @@ export function QrScannerModal({
             {/* Camera Viewfinder */}
             <View
               style={{
-                height: 220,
+                height: 210,
                 borderRadius: 12,
                 overflow: 'hidden',
                 backgroundColor: '#0F172A',
@@ -124,34 +211,35 @@ export function QrScannerModal({
                 alignItems: 'center',
               }}
             >
-              {canRenderCamera ? (
-                <View style={{ width: '100%', height: '100%', position: 'relative' }}>
-                  <CameraView
-                    style={{ width: '100%', height: '100%' }}
-                    facing="back"
-                    barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-                    onBarcodeScanned={scanLocked ? undefined : handleBarcodeScanned}
-                    onMountError={(ev) => {
-                      setCameraError(
-                        ev?.message || 'Hardware camera unavailable in this browser/simulator.'
-                      );
-                    }}
-                  />
-                  {/* Crisp mechanical viewfinder overlay */}
-                  <View
-                    pointerEvents="none"
-                    style={{
-                      position: 'absolute',
-                      top: 28,
-                      left: '22%',
-                      right: '22%',
-                      bottom: 28,
-                      borderWidth: 2,
-                      borderColor: scanLocked ? '#F59E0B' : '#22C55E',
-                      borderRadius: 10,
-                    }}
-                  />
-                </View>
+              {canRenderCamera && CameraViewComp ? (
+                <CameraViewErrorBoundary onError={(msg) => setCameraError(msg)}>
+                  <View style={{ width: '100%', height: '100%', position: 'relative' }}>
+                    <CameraViewComp
+                      style={{ width: '100%', height: '100%' }}
+                      facing="back"
+                      barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+                      onBarcodeScanned={scanLocked ? undefined : handleBarcodeScanned}
+                      onMountError={(ev: { message?: string }) => {
+                        setCameraError(
+                          ev?.message || 'Hardware camera unavailable on this device.'
+                        );
+                      }}
+                    />
+                    <View
+                      pointerEvents="none"
+                      style={{
+                        position: 'absolute',
+                        top: 28,
+                        left: '22%',
+                        right: '22%',
+                        bottom: 28,
+                        borderWidth: 2,
+                        borderColor: scanLocked ? '#F59E0B' : '#22C55E',
+                        borderRadius: 10,
+                      }}
+                    />
+                  </View>
+                </CameraViewErrorBoundary>
               ) : (
                 <View style={{ padding: 16, alignItems: 'center', gap: 10 }}>
                   <Camera size={28} color="#94A3B8" />
@@ -165,7 +253,7 @@ export function QrScannerModal({
                   >
                     {cameraError
                       ? 'Camera Unavailable — Paste Payload Below'
-                      : permission && !permission.granted
+                      : cameraModule && hasPermission === false
                         ? 'Camera permission is needed to scan physical box labels.'
                         : Platform.OS === 'web'
                           ? 'Enable browser camera permission or paste sticker code below.'
@@ -176,10 +264,10 @@ export function QrScannerModal({
                       {cameraError}
                     </Text>
                   ) : null}
-                  {permission && !permission.granted ? (
+                  {cameraModule && hasPermission === false && !cameraError ? (
                     <TouchableOpacity
                       onPress={() => {
-                        void requestPermission();
+                        void requestCameraAccess();
                       }}
                       style={{
                         backgroundColor: '#15803D',
@@ -192,7 +280,7 @@ export function QrScannerModal({
                         Grant Camera Access
                       </Text>
                     </TouchableOpacity>
-                  ) : cameraError ? (
+                  ) : cameraModule && cameraError ? (
                     <TouchableOpacity
                       onPress={() => {
                         setCameraError(null);
@@ -283,7 +371,12 @@ export function QrScannerModal({
                 numberOfLines={2}
                 style={[
                   styles.textInput,
-                  { minHeight: 54, textAlignVertical: 'top', fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 11 },
+                  {
+                    minHeight: 54,
+                    textAlignVertical: 'top',
+                    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+                    fontSize: 11,
+                  },
                 ]}
               />
               <View style={styles.actionPairRow}>
@@ -304,7 +397,12 @@ export function QrScannerModal({
                     }}
                     style={[
                       styles.secondaryOutlineBtn,
-                      { marginTop: 0, paddingHorizontal: 12, borderColor: '#15803D', backgroundColor: '#F0FDF4' },
+                      {
+                        marginTop: 0,
+                        paddingHorizontal: 12,
+                        borderColor: '#15803D',
+                        backgroundColor: '#F0FDF4',
+                      },
                     ]}
                   >
                     <Text style={[styles.secondaryOutlineText, { color: '#15803D' }]}>

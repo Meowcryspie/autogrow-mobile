@@ -482,11 +482,11 @@ export function useMobileTelemetry() {
         prev.map((f) =>
           f.id === farmId
             ? {
-                ...f,
-                name: cleanName,
-                location: updates.location.trim() || f.location,
-                crop: updates.crop.trim() || f.crop,
-              }
+              ...f,
+              name: cleanName,
+              location: updates.location.trim() || f.location,
+              crop: updates.crop.trim() || f.crop,
+            }
             : f
         )
       );
@@ -626,20 +626,20 @@ export function useMobileTelemetry() {
           f.id !== farmId
             ? f
             : {
-                ...f,
-                facilities: f.facilities.map((fac) =>
-                  fac.id !== facilityId
-                    ? fac
-                    : {
-                        ...fac,
-                        name: cleanName,
-                        crop: cropsList[0] || fac.crop,
-                        crops: cropsList.length > 0 ? cropsList : fac.crops,
-                        zone: updates.zone.trim() || fac.zone,
-                        type: updates.type || fac.type,
-                      }
-                ),
-              }
+              ...f,
+              facilities: f.facilities.map((fac) =>
+                fac.id !== facilityId
+                  ? fac
+                  : {
+                    ...fac,
+                    name: cleanName,
+                    crop: cropsList[0] || fac.crop,
+                    crops: cropsList.length > 0 ? cropsList : fac.crops,
+                    zone: updates.zone.trim() || fac.zone,
+                    type: updates.type || fac.type,
+                  }
+              ),
+            }
         )
       );
       return { ok: true };
@@ -714,11 +714,11 @@ export function useMobileTelemetry() {
               const nextFacCrops =
                 isGrowFacilityType(fac.type) && ctrlCrops.length > 0
                   ? Array.from(
-                      new Set([
-                        ...(fac.crops || (fac.crop ? [fac.crop] : [])),
-                        ...ctrlCrops,
-                      ])
-                    )
+                    new Set([
+                      ...(fac.crops || (fac.crop ? [fac.crop] : [])),
+                      ...ctrlCrops,
+                    ])
+                  )
                   : fac.crops;
               if (existing) {
                 return {
@@ -727,18 +727,18 @@ export function useMobileTelemetry() {
                   controllers: fac.controllers.map((c) =>
                     c.id === existing.id
                       ? {
-                          ...c,
-                          label: input.label?.trim() || c.label,
-                          crop: assignedList[0] || c.crop || fac.crop,
-                          crops:
-                            ctrlCrops.length > 0
-                              ? ctrlCrops
-                              : c.crops || assignedList,
-                          model: input.model,
-                          intelliLinkId: input.intelliLinkId,
-                          usbPort: input.usbPort,
-                          status: 'ONLINE',
-                        }
+                        ...c,
+                        label: input.label?.trim() || c.label,
+                        crop: assignedList[0] || c.crop || fac.crop,
+                        crops:
+                          ctrlCrops.length > 0
+                            ? ctrlCrops
+                            : c.crops || assignedList,
+                        model: input.model,
+                        intelliLinkId: input.intelliLinkId,
+                        usbPort: input.usbPort,
+                        status: 'ONLINE',
+                      }
                       : c
                   ),
                 };
@@ -813,42 +813,42 @@ export function useMobileTelemetry() {
           farm.id !== farmId
             ? farm
             : {
-                ...farm,
-                facilities: farm.facilities.map((fac) =>
-                  fac.id !== facilityId
-                    ? fac
-                    : {
-                        ...fac,
-                        crops:
-                          isGrowFacilityType(fac.type) && ctrlCrops.length > 0
-                            ? Array.from(
-                                new Set([
-                                  ...(fac.crops || (fac.crop ? [fac.crop] : [])),
-                                  ...ctrlCrops,
-                                ])
-                              )
-                            : fac.crops,
-                        controllers: fac.controllers.map((c) =>
-                          c.id !== controllerId
-                            ? c
-                            : {
-                                ...c,
-                                label: cleanLabel,
-                                crop:
-                                  updates.crop !== undefined
-                                    ? ctrlCrops[0] || c.crop
-                                    : c.crop,
-                                crops:
-                                  updates.crop !== undefined && ctrlCrops.length > 0
-                                    ? ctrlCrops
-                                    : c.crops,
-                                usbPort: updates.usbPort || c.usbPort,
-                                intelliLinkId: updates.intelliLinkId || c.intelliLinkId,
-                              }
-                        ),
-                      }
-                ),
-              }
+              ...farm,
+              facilities: farm.facilities.map((fac) =>
+                fac.id !== facilityId
+                  ? fac
+                  : {
+                    ...fac,
+                    crops:
+                      isGrowFacilityType(fac.type) && ctrlCrops.length > 0
+                        ? Array.from(
+                          new Set([
+                            ...(fac.crops || (fac.crop ? [fac.crop] : [])),
+                            ...ctrlCrops,
+                          ])
+                        )
+                        : fac.crops,
+                    controllers: fac.controllers.map((c) =>
+                      c.id !== controllerId
+                        ? c
+                        : {
+                          ...c,
+                          label: cleanLabel,
+                          crop:
+                            updates.crop !== undefined
+                              ? ctrlCrops[0] || c.crop
+                              : c.crop,
+                          crops:
+                            updates.crop !== undefined && ctrlCrops.length > 0
+                              ? ctrlCrops
+                              : c.crops,
+                          usbPort: updates.usbPort || c.usbPort,
+                          intelliLinkId: updates.intelliLinkId || c.intelliLinkId,
+                        }
+                    ),
+                  }
+              ),
+            }
         )
       );
       return { ok: true };
@@ -876,11 +876,11 @@ export function useMobileTelemetry() {
           f.id !== farmId
             ? f
             : {
-                ...f,
-                facilities: f.facilities.map((fc) =>
-                  fc.id !== facilityId ? fc : { ...fc, controllers: nextCtrls }
-                ),
-              }
+              ...f,
+              facilities: f.facilities.map((fc) =>
+                fc.id !== facilityId ? fc : { ...fc, controllers: nextCtrls }
+              ),
+            }
         )
       );
       if (selectedControllerId === controllerId && nextCtrls[0]) {
@@ -1150,19 +1150,19 @@ export function useMobileTelemetry() {
             farm.id !== input.farmId
               ? farm
               : {
-                  ...farm,
-                  facilities: farm.facilities.map((fac) =>
-                    fac.id !== input.facilityId
-                      ? fac
-                      : {
-                          ...fac,
-                          controllers: fac.controllers.map((ctrl) => ({
-                            ...ctrl,
-                            intelliLinkId: targetGatewayId,
-                          })),
-                        }
-                  ),
-                }
+                ...farm,
+                facilities: farm.facilities.map((fac) =>
+                  fac.id !== input.facilityId
+                    ? fac
+                    : {
+                      ...fac,
+                      controllers: fac.controllers.map((ctrl) => ({
+                        ...ctrl,
+                        intelliLinkId: targetGatewayId,
+                      })),
+                    }
+                ),
+              }
           )
         );
       }
@@ -1186,11 +1186,11 @@ export function useMobileTelemetry() {
           g.id !== gatewayId
             ? g
             : {
-                ...g,
-                name: cleanName,
-                ipAddress: updates.ipAddress.trim() || g.ipAddress,
-                farmId: updates.farmId || g.farmId,
-              }
+              ...g,
+              name: cleanName,
+              ipAddress: updates.ipAddress.trim() || g.ipAddress,
+              farmId: updates.farmId || g.farmId,
+            }
         )
       );
       return { ok: true };
@@ -1705,10 +1705,10 @@ export function useMobileTelemetry() {
       prev.map((t) =>
         t.id === taskId
           ? {
-              ...t,
-              completed: !t.completed,
-              dueLabel: !t.completed ? 'Completed just now' : 'Pending verification',
-            }
+            ...t,
+            completed: !t.completed,
+            dueLabel: !t.completed ? 'Completed just now' : 'Pending verification',
+          }
           : t
       )
     );
@@ -1746,7 +1746,9 @@ export function useMobileTelemetry() {
     (g) =>
       g.farmId === selectedFarm?.id ||
       selectedFarm?.facilities.some((fc) =>
-        fc.controllers.some((c) => c.intelliLinkId.toLowerCase() === g.id.toLowerCase())
+        fc.controllers.some(
+          (c) => (c.intelliLinkId || '').toLowerCase() === (g.id || '').toLowerCase()
+        )
       )
   );
 
@@ -1755,12 +1757,16 @@ export function useMobileTelemetry() {
       ? gateways.find((g) => g.facilityIds?.includes(selectedFacility.id))
       : undefined) ||
     (selectedController
-      ? gateways.find((g) => g.id.toLowerCase() === selectedController.intelliLinkId.toLowerCase())
+      ? gateways.find(
+          (g) =>
+            (g.id || '').toLowerCase() === (selectedController.intelliLinkId || '').toLowerCase()
+        )
       : undefined) ||
     (selectedFacility?.controllers[0]
       ? gateways.find(
           (g) =>
-            g.id.toLowerCase() === selectedFacility.controllers[0].intelliLinkId.toLowerCase()
+            (g.id || '').toLowerCase() ===
+            (selectedFacility.controllers[0].intelliLinkId || '').toLowerCase()
         )
       : undefined) ||
     farmGateways[0] ||
