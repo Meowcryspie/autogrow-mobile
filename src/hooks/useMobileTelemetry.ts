@@ -1091,6 +1091,7 @@ export function useMobileTelemetry() {
       cloudUrl?: string;
       setupApSsid?: string;
       bindFacilityControllers?: boolean;
+      verifiedOnline?: boolean;
     }): { ok: true; gatewayId: string; resolvedLanUrl?: string } | { ok: false; error: string } => {
       const rawId = input.gatewayId.trim();
       if (rawId.length < 3) {
@@ -1109,6 +1110,10 @@ export function useMobileTelemetry() {
         (resolvedLanUrl ? resolvedLanUrl.replace(/^https?:\/\//i, '').replace(/:\d+.*$/, '') : '') ||
         resolvedMdns ||
         '192.168.10.2';
+      const nextStatus: 'ONLINE' | 'OFFLINE' =
+        input.verifiedOnline === true || discovered?.piRelayOnline === true
+          ? 'ONLINE'
+          : 'OFFLINE';
 
       let targetGatewayId = rawId;
       setGateways((prev) => {
@@ -1136,7 +1141,7 @@ export function useMobileTelemetry() {
             setupApSsid: input.setupApSsid || existing.setupApSsid,
             facilityIds: nextFacilityIds,
             ipAddress: resolvedIp || existing.ipAddress,
-            status: discovered?.piRelayOnline === false ? 'OFFLINE' : 'ONLINE',
+            status: nextStatus,
           };
           return prev.map((item, idx) => (idx === existingIdx ? updated : item));
         }
@@ -1149,7 +1154,7 @@ export function useMobileTelemetry() {
           firmware: 'Proto-Py v1.2',
           uplink: discovered?.wifiSsid ? 'Wi-Fi 2.4 GHz' : 'Ethernet LAN',
           ipAddress: resolvedIp,
-          status: discovered?.piRelayOnline === false ? 'OFFLINE' : 'ONLINE',
+          status: nextStatus,
           hardwareUid: input.hardwareUid || discovered?.hardwareUid,
           mdnsHost: resolvedMdns,
           lanUrl: resolvedLanUrl,
@@ -1360,27 +1365,71 @@ export function useMobileTelemetry() {
     []
   );
 
-  const probeStatusEndpoint = async (httpBase: string, token: string, timeoutMs: number): Promise<boolean> => {
+  const probeStatusEndpoint = async (
+    httpBase: string,
+    token: string,
+    timeoutMs: number,
+    expectedGatewayId?: string
+  ): Promise<{ reachable: boolean; piOnline: boolean; gatewayId?: string }> => {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const headers: Record<string, string> = {};
       if (token) headers.Authorization = `Bearer ${token}`;
-      const res = await fetch(`${httpBase}/api/status`, { headers, signal: controller.signal });
-      return res.ok;
+      const q = expectedGatewayId ? `?gatewayId=${encodeURIComponent(expectedGatewayId)}` : '';
+      const res = await fetch(`${httpBase}/api/status${q}`, { headers, signal: controller.signal });
+      if (!res.ok) return { reachable: false, piOnline: false };
+      try {
+        const data = (await res.json()) as {
+          relay_mode?: boolean;
+          pi_relay_online?: boolean;
+          gateway_id?: string;
+        };
+        if (data && data.relay_mode === true) {
+          return {
+            reachable: true,
+            piOnline: data.pi_relay_online === true,
+            gatewayId: typeof data.gateway_id === 'string' ? data.gateway_id : undefined,
+          };
+        }
+        return {
+          reachable: true,
+          piOnline: true,
+          gatewayId: typeof data?.gateway_id === 'string' ? data.gateway_id : undefined,
+        };
+      } catch {
+        return { reachable: true, piOnline: true };
+      }
     } catch {
-      return false;
+      return { reachable: false, piOnline: false };
     } finally {
       clearTimeout(timer);
     }
+  };
+
+  const markGatewayConnectionStatus = (
+    targetIdOrUrl: string | undefined,
+    status: 'ONLINE' | 'OFFLINE'
+  ) => {
+    if (!targetIdOrUrl) return;
+    const needle = targetIdOrUrl.toLowerCase();
+    setGateways((prev) =>
+      prev.map((g) => {
+        const matchesId = g.id.toLowerCase() === needle;
+        const matchesLan = (g.lanUrl || '').toLowerCase() === needle;
+        if (!matchesId && !matchesLan) return g;
+        return g.status === status ? g : { ...g, status };
+      })
+    );
   };
 
   const connectWithConfig = useCallback(
     async (
       rawEndpoint: string,
       token: string,
-      rawCloudEndpoint = ''
-    ): Promise<{ ok: true } | { ok: false; error: string }> => {
+      rawCloudEndpoint = '',
+      expectedGatewayId?: string
+    ): Promise<{ ok: true; gatewayId?: string } | { ok: false; error: string }> => {
       stopWs();
       const myGen = ++connectGenRef.current;
       bearerRef.current = token;
@@ -1419,26 +1468,69 @@ export function useMobileTelemetry() {
       let activeCheck = lanCheck;
       let chosenRoute: GatewayRouteMode = 'DIRECT_LAN';
       let notice: string | null = null;
+      let verifiedGatewayId: string | undefined = expectedGatewayId;
+
+      const isHttpsMixedContent =
+        typeof window !== 'undefined' &&
+        window.location?.protocol === 'https:' &&
+        Boolean(lanCheck?.httpBaseUrl?.startsWith('http://'));
 
       if (lanCheck?.httpBaseUrl) {
-        const lanAlive = await probeStatusEndpoint(lanCheck.httpBaseUrl, token, 950);
+        const lanProbe = await probeStatusEndpoint(lanCheck.httpBaseUrl, token, 1500);
         if (connectGenRef.current !== myGen) return { ok: true };
-        if (!lanAlive && cloudCheck?.httpBaseUrl) {
-          const cloudAlive = await probeStatusEndpoint(cloudCheck.httpBaseUrl, token, 1500);
+        if (lanProbe.piOnline) {
+          verifiedGatewayId = lanProbe.gatewayId || verifiedGatewayId;
+        } else if (cloudCheck?.httpBaseUrl) {
+          const cloudProbe = await probeStatusEndpoint(
+            cloudCheck.httpBaseUrl,
+            token,
+            1600,
+            expectedGatewayId
+          );
           if (connectGenRef.current !== myGen) return { ok: true };
-          if (cloudAlive) {
+          if (cloudProbe.piOnline) {
             activeCheck = cloudCheck;
             chosenRoute = 'CLOUD_RELAY';
+            verifiedGatewayId = cloudProbe.gatewayId || verifiedGatewayId;
             notice = 'On-Site Pi LAN unreachable — switched to Cloud Server Relay.';
           } else {
-            notice = 'Neither On-Site Pi nor Cloud Relay responded — retrying...';
+            const reason = cloudProbe.reachable
+              ? `Connection failed: Pi unreachable at ${lanCheck.httpBaseUrl}, and Cloud Relay reports ${expectedGatewayId || 'Pi'} is offline (WAITING_FOR_PI_UPLINK).`
+              : `Connection failed: Pi unreachable at ${lanCheck.httpBaseUrl} and Cloud Relay unreachable at ${cloudCheck.httpBaseUrl}. Check Pi power and Wi-Fi.`;
+            setConnectionMode('OFFLINE');
+            setLinkNotice(reason);
+            markGatewayConnectionStatus(expectedGatewayId || lanCheck.httpBaseUrl, 'OFFLINE');
+            return { ok: false, error: reason };
           }
-        } else if (!lanAlive) {
-          notice = `Pi unreachable at ${lanCheck.httpBaseUrl} — retrying...`;
+        } else {
+          const reason = isHttpsMixedContent
+            ? `Connection failed: Pi unreachable at ${lanCheck.httpBaseUrl} (HTTPS browser blocks local http:// LAN requests — use Android APK or http://localhost).`
+            : `Connection failed: Pi unreachable at ${lanCheck.httpBaseUrl}. Verify Pi power, IP, and same Wi-Fi.`;
+          setConnectionMode('OFFLINE');
+          setLinkNotice(reason);
+          markGatewayConnectionStatus(expectedGatewayId || lanCheck.httpBaseUrl, 'OFFLINE');
+          return { ok: false, error: reason };
         }
       } else if (cloudCheck?.httpBaseUrl) {
+        const cloudProbe = await probeStatusEndpoint(
+          cloudCheck.httpBaseUrl,
+          token,
+          1600,
+          expectedGatewayId
+        );
+        if (connectGenRef.current !== myGen) return { ok: true };
+        if (!cloudProbe.piOnline) {
+          const reason = cloudProbe.reachable
+            ? `Connection failed: Cloud Relay at ${cloudCheck.httpBaseUrl} reports Pi is offline (WAITING_FOR_PI_UPLINK).`
+            : `Connection failed: Cloud Relay unreachable at ${cloudCheck.httpBaseUrl}.`;
+          setConnectionMode('OFFLINE');
+          setLinkNotice(reason);
+          markGatewayConnectionStatus(expectedGatewayId || cloudCheck.httpBaseUrl, 'OFFLINE');
+          return { ok: false, error: reason };
+        }
         activeCheck = cloudCheck;
         chosenRoute = 'CLOUD_RELAY';
+        verifiedGatewayId = cloudProbe.gatewayId || verifiedGatewayId;
       }
 
       if (!activeCheck?.httpBaseUrl || !activeCheck?.wsUrl) {
@@ -1450,6 +1542,7 @@ export function useMobileTelemetry() {
       validatedHttpRef.current = activeCheck.httpBaseUrl;
       setRouteMode(chosenRoute);
       setLinkNotice(notice);
+      markGatewayConnectionStatus(verifiedGatewayId || activeCheck.httpBaseUrl, 'ONLINE');
 
       try {
         const ws = new WebSocket(`${activeCheck.wsUrl}?client=mobile`);
@@ -1459,6 +1552,7 @@ export function useMobileTelemetry() {
           if (connectGenRef.current !== myGen) return;
           setLinkNotice(notice);
           setConnectionMode('CONNECTED');
+          markGatewayConnectionStatus(verifiedGatewayId || activeCheck?.httpBaseUrl, 'ONLINE');
         };
         ws.onmessage = (event) => {
           if (connectGenRef.current !== myGen) return;
@@ -1500,8 +1594,11 @@ export function useMobileTelemetry() {
                   };
                 });
               }
+              const tickGwId = String(data.gateway_id || 'intellilink-pi');
+              const tickOnline = data.relay_mode ? data.pi_relay_online !== false : true;
+              markGatewayConnectionStatus(tickGwId, tickOnline ? 'ONLINE' : 'OFFLINE');
               setGatewayRuntime({
-                gatewayId: String(data.gateway_id || 'intellilink-pi'),
+                gatewayId: tickGwId,
                 hardwareUid: String(data.hardware_uid || ''),
                 cpuTempC: typeof data.cpu_temp_c === 'number' ? data.cpu_temp_c : null,
                 memFreeMb: typeof data.mem_free_mb === 'number' ? data.mem_free_mb : null,
@@ -1533,17 +1630,20 @@ export function useMobileTelemetry() {
         ws.onerror = () => {
           if (connectGenRef.current !== myGen) return;
           setConnectionMode('OFFLINE');
+          markGatewayConnectionStatus(verifiedGatewayId || activeCheck?.httpBaseUrl, 'OFFLINE');
         };
         ws.onclose = () => {
           if (connectGenRef.current !== myGen) return;
           setConnectionMode((curr) => (curr === 'DEMO_SAFE' ? 'DEMO_SAFE' : 'OFFLINE'));
+          markGatewayConnectionStatus(verifiedGatewayId || activeCheck?.httpBaseUrl, 'OFFLINE');
           retryTimerRef.current = setTimeout(() => {
-            connectWithConfig(cleanLan, token, cleanCloud);
+            void connectWithConfig(cleanLan, token, cleanCloud, verifiedGatewayId);
           }, 3000);
         };
-        return { ok: true };
+        return { ok: true, gatewayId: verifiedGatewayId };
       } catch {
         setConnectionMode('OFFLINE');
+        markGatewayConnectionStatus(verifiedGatewayId || activeCheck?.httpBaseUrl, 'OFFLINE');
         return { ok: false, error: 'Unable to open WebSocket connection.' };
       }
     },
@@ -1618,8 +1718,13 @@ export function useMobileTelemetry() {
     return () => clearInterval(timer);
   }, []);
 
-  const configureConnection = async (rawEndpoint: string, token: string, rawCloudEndpoint = '') => {
-    const res = await connectWithConfig(rawEndpoint, token, rawCloudEndpoint);
+  const configureConnection = async (
+    rawEndpoint: string,
+    token: string,
+    rawCloudEndpoint = '',
+    expectedGatewayId?: string
+  ) => {
+    const res = await connectWithConfig(rawEndpoint, token, rawCloudEndpoint, expectedGatewayId);
     if (res.ok) await saveSecureConfig(rawEndpoint.trim(), token.trim(), rawCloudEndpoint.trim());
     return res;
   };

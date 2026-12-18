@@ -1990,7 +1990,7 @@ export const AutogrowMobileApp: React.FC = () => {
       <QrScannerModal
         visible={showGatewayQrModal}
         title="Pair IntelliLink Gateway"
-        subtitle={`Scan AG-GW QR or enter Pi IP to add an IntelliLink to ${selectedFacility.name}.`}
+        subtitle={`Scan AG-GW QR or enter Pi IP to connect live to ${selectedFacility.name}.`}
         placeholder="e.g. 10.60.23.236 or AG-GW|id=intellilink-qcil0321061|lan=http://10.60.23.236:8080"
         sampleLabel="Load Demo Pi QR"
         samplePayload={buildGatewayQrPayload({
@@ -1998,16 +1998,25 @@ export const AutogrowMobileApp: React.FC = () => {
           hardwareUid: '258b62dce9fdef989d52817c9d29ad3d',
           mdnsHost: 'intellilink-qcil0321061.local',
           lanUrl: 'http://10.60.23.236:8080',
-          cloudUrl: cloudEndpointUrl || 'http://192.168.1.50:8090',
+          cloudUrl: cloudEndpointUrl || undefined,
           setupApSsid: 'IntelliLink-Setup-061',
           setupApPassword: 'raspberry',
         })}
-        onScanned={(raw) => {
+        onScanned={async (raw) => {
           const parsed = parseGatewayQrPayload(raw);
           if (!parsed.ok || !parsed.gatewayId) {
             return { ok: false, error: parsed.error || 'Unrecognized IntelliLink QR or IP.' };
           }
-          const res = claimGateway({
+          const targetLan = parsed.lanUrl || '';
+          const targetCloud = parsed.cloudUrl || cloudEndpointUrl || '';
+          if (!targetLan && !targetCloud) {
+            return { ok: false, error: 'No Pi IP / LAN URL or Cloud Server URL found in payload.' };
+          }
+          const connRes = await configureConnection(targetLan, '', targetCloud, parsed.gatewayId);
+          if (!connRes.ok) {
+            return { ok: false, error: connRes.error };
+          }
+          return claimGateway({
             gatewayId: parsed.gatewayId,
             name: parsed.name,
             farmId: selectedFarm.id,
@@ -2018,11 +2027,8 @@ export const AutogrowMobileApp: React.FC = () => {
             cloudUrl: parsed.cloudUrl,
             setupApSsid: parsed.setupApSsid,
             bindFacilityControllers: false,
+            verifiedOnline: true,
           });
-          if (res.ok && res.resolvedLanUrl) {
-            void configureConnection(res.resolvedLanUrl, '', parsed.cloudUrl || cloudEndpointUrl || undefined);
-          }
-          return res;
         }}
         onClose={() => setShowGatewayQrModal(false)}
       />

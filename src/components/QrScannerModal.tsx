@@ -101,6 +101,7 @@ export function QrScannerModal({
   const [manualText, setManualText] = useState('');
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [feedbackError, setFeedbackError] = useState<string | null>(null);
+  const [isConnecting, setIsConnecting] = useState(false);
   const [scanLocked, setScanLocked] = useState(false);
   const processingRef = useRef(false);
 
@@ -109,6 +110,7 @@ export function QrScannerModal({
     let active = true;
     setFeedbackError(null);
     setCameraError(null);
+    setIsConnecting(false);
     setScanLocked(false);
     processingRef.current = false;
 
@@ -146,19 +148,25 @@ export function QrScannerModal({
   };
 
   const submitPayload = async (raw: string) => {
+    if (isConnecting) return;
     const clean = raw.trim();
     if (!clean) {
       setFeedbackError('Enter a Pi IP, Hostname, or QR code first.');
       return;
     }
     setFeedbackError(null);
-    const res = await onScanned(clean);
-    if (res.ok) {
-      setManualText('');
-      onClose();
-    } else {
-      setFeedbackError(res.error || 'Unrecognized payload.');
-      setScanLocked(true);
+    setIsConnecting(true);
+    try {
+      const res = await onScanned(clean);
+      if (res.ok) {
+        setManualText('');
+        onClose();
+      } else {
+        setFeedbackError(res.error || 'Connection failed.');
+        setScanLocked(true);
+      }
+    } finally {
+      setIsConnecting(false);
     }
   };
 
@@ -402,16 +410,20 @@ export function QrScannerModal({
               />
               <View style={{ gap: 8 }}>
                 <TouchableOpacity
+                  disabled={isConnecting}
                   onPress={() => {
                     void submitPayload(manualText);
                   }}
-                  style={[styles.primaryDarkBtn, { width: '100%' }]}
+                  style={[styles.primaryDarkBtn, { width: '100%' }, isConnecting && { backgroundColor: '#475569' }]}
                 >
                   <QrCode size={14} color="#FFFFFF" />
-                  <Text style={styles.primaryDarkBtnText}>Apply QR / Connect</Text>
+                  <Text style={styles.primaryDarkBtnText}>
+                    {isConnecting ? 'Connecting to Pi IP...' : 'Apply QR / Connect'}
+                  </Text>
                 </TouchableOpacity>
                 {samplePayload ? (
                   <TouchableOpacity
+                    disabled={isConnecting}
                     onPress={() => {
                       setManualText(samplePayload);
                       void submitPayload(samplePayload);
@@ -423,10 +435,11 @@ export function QrScannerModal({
                         borderColor: '#15803D',
                         backgroundColor: '#F0FDF4',
                       },
+                      isConnecting && { opacity: 0.6 },
                     ]}
                   >
                     <Text style={[styles.secondaryOutlineText, { color: '#15803D' }]}>
-                      {sampleLabel || 'Load Sample'}
+                      {isConnecting ? 'Checking Pi Connection...' : sampleLabel || 'Load Sample'}
                     </Text>
                   </TouchableOpacity>
                 ) : null}
