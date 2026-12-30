@@ -176,13 +176,13 @@ export function useMobileTelemetry() {
         if (!isGrowFacilityType(fac.type)) continue;
         const climateCtrl = fac.controllers.find((c) => c.model === 'IntelliClimate Pro');
         for (const ctrl of fac.controllers) {
-          if (ctrl.model === 'IntelliClimate Pro') continue;
+          const isClimate = ctrl.model === 'IntelliClimate Pro';
           const crops = ctrl.crops && ctrl.crops.length > 0 ? ctrl.crops : ctrl.crop ? [ctrl.crop] : [];
           for (const cropName of crops) {
             const area = ctrl.areaSqM || fac.areaSqM || 200;
             const daysAgo = cropName.toLowerCase().includes('lettuce') ? 16 : cropName.toLowerCase().includes('pepper') ? 24 : 38;
             const startIso = new Date(Date.now() - daysAgo * 86400000).toISOString().split('T')[0];
-            const totalD = Math.max(40, Math.round(ctrl.doseCountTotal * 0.36));
+            const totalD = isClimate ? 0 : Math.max(40, Math.round(ctrl.doseCountTotal * 0.36));
             out.push({
               cycle_id: `cyc-${ctrl.serial}-${normalizeCropKey(cropName)}`,
               farm_id: farm.id,
@@ -1251,10 +1251,10 @@ export function useMobileTelemetry() {
             controllerAttached: Boolean(r.controller_attached),
             usbDevices: Array.isArray(r.usb_devices)
               ? r.usb_devices.map((d: unknown) =>
-                  typeof d === 'string'
-                    ? d
-                    : `${(d as { port?: string; model?: string; serial?: string })?.port || 'USB'} · ${(d as { model?: string })?.model || 'Controller'} (${(d as { serial?: string })?.serial || 'Detected'})`
-                )
+                typeof d === 'string'
+                  ? d
+                  : `${(d as { port?: string; model?: string; serial?: string })?.port || 'USB'} · ${(d as { model?: string })?.model || 'Controller'} (${(d as { serial?: string })?.serial || 'Detected'})`
+              )
               : [],
             piRelayOnline: Boolean(r.pi_relay_online),
             lastPiIngestAt: typeof r.last_pi_ingest_at === 'number' ? r.last_pi_ingest_at : undefined,
@@ -1921,10 +1921,10 @@ export function useMobileTelemetry() {
                 controllerAttached: Boolean(data.hardware_attached),
                 usbDevices: Array.isArray(data.usb_devices)
                   ? data.usb_devices.map((d: unknown) =>
-                      typeof d === 'string'
-                        ? d
-                        : `${(d as { port?: string; model?: string; serial?: string })?.port || 'USB'} · ${(d as { model?: string })?.model || 'Controller'} (${(d as { serial?: string })?.serial || 'Detected'})`
-                    )
+                    typeof d === 'string'
+                      ? d
+                      : `${(d as { port?: string; model?: string; serial?: string })?.port || 'USB'} · ${(d as { model?: string })?.model || 'Controller'} (${(d as { serial?: string })?.serial || 'Detected'})`
+                  )
                   : [],
                 lastUsbScanAt: data.last_usb_scan_at,
                 dataSource: typeof data.data_source === 'string' ? data.data_source : 'STANDBY',
@@ -2286,10 +2286,10 @@ export function useMobileTelemetry() {
             const data = await res.json();
             const devList: string[] = Array.isArray(data.devices)
               ? data.devices.map((d: unknown) =>
-                  typeof d === 'string'
-                    ? d
-                    : `${(d as { port?: string; serial?: string; model?: string })?.port || 'USB'} · ${(d as { model?: string })?.model || 'Controller'} (${(d as { serial?: string })?.serial || 'Detected'})`
-                )
+                typeof d === 'string'
+                  ? d
+                  : `${(d as { port?: string; serial?: string; model?: string })?.port || 'USB'} · ${(d as { model?: string })?.model || 'Controller'} (${(d as { serial?: string })?.serial || 'Detected'})`
+              )
               : [];
             const count = devList.length;
             const msg =

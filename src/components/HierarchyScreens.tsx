@@ -44,6 +44,7 @@ import {
 import { buildGatewayQrPayload, parseControllerQrPayload, parseGatewayQrPayload } from '../utils/qrParser';
 import {
   getControllerCropList,
+  getControllerSensorSummary,
   normalizeCropKey,
   resolveControllerHardwareContext,
   STANDARD_CROP_OPTIONS,
@@ -732,14 +733,24 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
   userRole = 'superadmin',
 }) => {
   const isSuperAdmin = userRole === 'superadmin';
-  const standardCropChips = Array.from(
-    new Set([
+  const standardCropChips = (() => {
+    const rawPool = [
       ...(facility.crops || []),
       ...(facility.crop ? [facility.crop] : []),
-      ...knownFarmCrops,
       ...STANDARD_CROP_OPTIONS,
-    ].filter(Boolean))
-  );
+      ...knownFarmCrops,
+    ].filter(Boolean);
+    const seenKeys = new Set<string>();
+    const out: string[] = [];
+    for (const item of rawPool) {
+      const k = normalizeCropKey(item);
+      if (k && !seenKeys.has(k)) {
+        seenKeys.add(k);
+        out.push(item);
+      }
+    }
+    return out;
+  })();
   const bayClimateCtrl =
     facility.controllers.find((c) => c.model === 'IntelliClimate Pro') ||
     farm.facilities
@@ -1178,26 +1189,8 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
                           </TouchableOpacity>
                         </View>
 
-                        {isGrowFacilityType(facility.type) && ctrl.model === 'IntelliClimate Pro' && (
-                          <View
-                            style={{
-                              backgroundColor: '#EFF6FF',
-                              borderRadius: 8,
-                              padding: 8,
-                              borderWidth: 1,
-                              borderColor: '#BFDBFE',
-                            }}
-                          >
-                            <Text style={{ fontSize: 11, fontWeight: '800', color: '#1D4ED8' }}>
-                              Shared Room Air & VPD Controller
-                            </Text>
-                            <Text style={{ fontSize: 10.5, color: '#1E40AF', marginTop: 2 }}>
-                              Supplies VPD, Air Temp, Humidity & CO2 telemetry for all crops in this bay/zone. Assign crop harvest tags on your dosing controllers.
-                            </Text>
-                          </View>
-                        )}
-
-                        {isGrowFacilityType(facility.type) && ctrl.model !== 'IntelliClimate Pro' && (() => {
+                        {isGrowFacilityType(facility.type) && (() => {
+                          const sensorInfo = getControllerSensorSummary(ctrl);
                           const hwCtx = resolveControllerHardwareContext(farm, facility, ctrl);
                           const assignedCrops = getControllerCropList(ctrl);
                           const ctrlCycle = cropCycles.find(
@@ -1205,8 +1198,29 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
                           );
                           return (
                             <View style={{ gap: 6 }}>
+                              <View
+                                style={{
+                                  backgroundColor: sensorInfo.isClimateOnly ? '#EFF6FF' : '#F8FAFC',
+                                  borderRadius: 7,
+                                  paddingVertical: 5,
+                                  paddingHorizontal: 8,
+                                  borderWidth: 1,
+                                  borderColor: sensorInfo.isClimateOnly ? '#BFDBFE' : '#E2E8F0',
+                                }}
+                              >
+                                <Text
+                                  style={{
+                                    fontSize: 10.5,
+                                    fontWeight: '700',
+                                    color: sensorInfo.isClimateOnly ? '#1D4ED8' : '#334155',
+                                  }}
+                                >
+                                  {sensorInfo.sensorRoleLabel}
+                                </Text>
+                              </View>
+
                               <Text style={[styles.inputLabel, { marginBottom: 0 }]}>
-                                Standard Crop(s) + Canopy Area (m²) · Syncs Cycle & Yield
+                                Crop(s) + Area (m²) Monitored Here · Syncs Cycle & Yield
                               </Text>
                               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                                 <TextInput
@@ -1215,7 +1229,7 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
                                     setCropDrafts((prev) => ({ ...prev, [ctrl.id]: txt }));
                                     setCropSavedIds((prev) => ({ ...prev, [ctrl.id]: false }));
                                   }}
-                                  placeholder="Pick chip below or type crop..."
+                                  placeholder="Type crop(s), e.g. Cherry Tomatoes, Basil"
                                   placeholderTextColor="#9CA3AF"
                                   style={[styles.textInput, { flex: 1 }]}
                                 />
@@ -1244,7 +1258,7 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
                                 </TouchableOpacity>
                               </View>
                               <View style={styles.presetRow}>
-                                {standardCropChips.slice(0, 6).map((cOption) => {
+                                {standardCropChips.slice(0, 8).map((cOption) => {
                                   const draftTokens = getCropValue(ctrl)
                                     .split(',')
                                     .map((s) => normalizeCropKey(s))
@@ -1270,7 +1284,7 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
                                       }}
                                     >
                                       <Text style={[styles.presetText, isSelected && styles.presetTextActive]}>
-                                        {cOption.split('(')[0].trim()}
+                                        {cOption}
                                       </Text>
                                     </TouchableOpacity>
                                   );
@@ -1278,7 +1292,8 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
                               </View>
                               {assignedCrops.length > 1 && (
                                 <Text style={{ fontSize: 10.5, color: '#0369A1', fontWeight: '700' }}>
-                                  Shared Dosing ({assignedCrops.length} crops on {ctrl.serial}): shared EC/pH/pumps; Yield tracks weight per crop separately.
+                                  Shared Controller ({assignedCrops.length} crops on {ctrl.serial}): shared{' '}
+                                  {sensorInfo.isClimateOnly ? 'climate readings (VPD/Temp/RH/CO2)' : 'dosing & EC/pH sensors'}; Yield tracks area & kg per crop separately.
                                 </Text>
                               )}
                               {ctrlCycle && (
@@ -1300,7 +1315,9 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
                                       Active Cycle Day {ctrlCycle.summary?.days_elapsed ?? 1} · {ctrlCycle.area_sqm} m²
                                     </Text>
                                     <Text style={{ fontSize: 10, color: '#15803D' }}>
-                                      Avg EC {ctrlCycle.summary?.avg_ec?.toFixed(2) ?? facility.metrics.ec.toFixed(2)} · {ctrlCycle.summary?.total_doses ?? 0} doses · {hwCtx.climateCtrl ? `VPD ${hwCtx.climateCtrl.serial}` : 'Bay sensors'}
+                                      {sensorInfo.isClimateOnly
+                                        ? `Avg VPD ${ctrlCycle.summary?.avg_vpd?.toFixed(2) ?? facility.metrics.vpd.toFixed(2)} kPa · Temp ${ctrlCycle.summary?.avg_temp_air?.toFixed(1) ?? '24.0'}°C`
+                                        : `Avg EC ${ctrlCycle.summary?.avg_ec?.toFixed(2) ?? facility.metrics.ec.toFixed(2)} · ${ctrlCycle.summary?.total_doses ?? 0} doses${hwCtx.climateCtrl ? ` · VPD ${hwCtx.climateCtrl.serial}` : ''}`}
                                     </Text>
                                   </View>
                                   {onQuickLogYield && (
@@ -1322,7 +1339,7 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
                               )}
                               {cropSaved && (
                                 <Text style={{ fontSize: 11, fontWeight: '700', color: '#15803D' }}>
-                                  Saved standard crop & cycle ({getAreaValue(ctrl)} m²) → synced to Yield.
+                                  Saved crop(s) & area ({getAreaValue(ctrl)} m²) → synced to Yield.
                                 </Text>
                               )}
                               {cropErr && <Text style={styles.errorText}>{cropErr}</Text>}
@@ -2061,7 +2078,7 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
         {isGrowFacilityType(facility.type) && (
           <View style={{ marginTop: 10, gap: 8 }}>
             <Text style={styles.inputLabel}>
-              5. Standard Crop(s) & Bay Size (m²) * (starts Cycle & Yield)
+              5. Crop(s) & Area (m²) Monitored * (comma-separated for multiple)
             </Text>
             <View style={{ flexDirection: 'row', gap: 6 }}>
               <TextInput

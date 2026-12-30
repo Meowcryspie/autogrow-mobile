@@ -49,6 +49,7 @@ import { calculateHarvestMetrics } from '../utils/qrParser';
 import {
   buildCropBatchComparison,
   canonicalizeCropName,
+  getControllerSensorSummary,
   normalizeCropKey,
   resolveControllerHardwareContext,
 } from '../utils/cropCatalog';
@@ -382,7 +383,6 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
     registerCanonicalCrop(fac.crop);
     (fac.crops || []).forEach(registerCanonicalCrop);
     for (const ctrl of fac.controllers) {
-      if (ctrl.model === 'IntelliClimate Pro') continue;
       registerCanonicalCrop(ctrl.crop);
       (ctrl.crops || []).forEach(registerCanonicalCrop);
     }
@@ -462,12 +462,9 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
             .map((x) => normalizeCropKey(x));
           return allFacCrops.includes(normalizeCropKey(cropName));
         });
-        const linkedDosingCtrls = linkedGrowRooms
-          .flatMap((fac) => fac.controllers)
-          .filter((c) => c.model !== 'IntelliClimate Pro');
-        const hasSharedDosing = linkedDosingCtrls.some(
-          (c) => (c.crops || []).length > 1
-        );
+        const linkedAllCtrls = linkedGrowRooms.flatMap((fac) => fac.controllers);
+        const linkedDosingCtrls = linkedAllCtrls.filter((c) => c.model !== 'IntelliClimate Pro');
+        const hasSharedController = linkedAllCtrls.some((c) => (c.crops || []).length > 1);
         const climateCtrls = linkedGrowRooms.flatMap((fac) =>
           resolveControllerHardwareContext(
             selectedFarm,
@@ -504,12 +501,12 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
                         ? ` · ${linkedDosingCtrls.map((c) => c.serial).join(', ')} · EC ${linkedGrowRooms[0].metrics.ec.toFixed(2)}`
                         : ''}
                     </Text>
-                    {(comp.bestBatch || hasSharedClimate || hasSharedDosing) && (
+                    {(comp.bestBatch || hasSharedClimate || hasSharedController) && (
                       <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#0369A1', marginTop: 2 }}>
                         {comp.bestBatch ? `Best: ${comp.bestBatch.yieldDensity} kg/m²` : ''}
                         {comp.deltaPct > 0 ? ` (+${comp.deltaPct}%)` : ''}
                         {hasSharedClimate ? `${comp.bestBatch ? ' · ' : ''}Shared Climate` : ''}
-                        {hasSharedDosing ? ' · Shared Dosing' : ''}
+                        {hasSharedController ? ' · Shared Multi-Crop Unit' : ''}
                       </Text>
                     )}
                   </View>
@@ -620,11 +617,10 @@ export const YieldCropDetailView: React.FC<YieldCropDetailViewProps> = ({
     fac: FacilityNode;
     ctrl?: AttachedController;
   }>((fac) => {
-    const dosingCtrls = fac.controllers.filter((c) => c.model !== 'IntelliClimate Pro');
-    if (dosingCtrls.length === 0) {
-      return [{ key: `${fac.id}::none`, fac, ctrl: fac.controllers[0] }];
+    if (fac.controllers.length === 0) {
+      return [{ key: `${fac.id}::none`, fac, ctrl: undefined }];
     }
-    return dosingCtrls.map((ctrl) => ({
+    return fac.controllers.map((ctrl) => ({
       key: `${fac.id}::${ctrl.id}`,
       fac,
       ctrl,
@@ -656,6 +652,7 @@ export const YieldCropDetailView: React.FC<YieldCropDetailViewProps> = ({
     scopedChoices.find((c) => c.key === selectedSourceKey) || defaultChoice;
   const selectedFac = activeChoice?.fac || facilityPool[0];
   const selectedCtrl = activeChoice?.ctrl;
+  const selectedSensorInfo = selectedCtrl ? getControllerSensorSummary(selectedCtrl) : null;
   const hwCtx = selectedFac && selectedCtrl
     ? resolveControllerHardwareContext(farm, selectedFac, selectedCtrl, cropName)
     : undefined;
@@ -674,15 +671,19 @@ export const YieldCropDetailView: React.FC<YieldCropDetailViewProps> = ({
   const avgVwcAuto = activeCycle?.summary?.avg_vwc ?? selectedFac?.metrics.vwc ?? 64.0;
   const avgTempAuto = activeCycle?.summary?.avg_temp_air ?? 24.0;
   const inTargetAuto = activeCycle?.summary?.in_target_pct ?? 94.5;
-  const doseAAuto = activeCycle?.summary?.dose_a_count ?? 180;
-  const doseBAuto = activeCycle?.summary?.dose_b_count ?? 180;
-  const doseAcidAuto = activeCycle?.summary?.dose_acid_count ?? 40;
-  const totalDosesAuto = activeCycle?.summary?.total_doses ?? doseAAuto + doseBAuto + doseAcidAuto;
+  const doseAAuto = selectedSensorInfo?.isClimateOnly ? 0 : activeCycle?.summary?.dose_a_count ?? 180;
+  const doseBAuto = selectedSensorInfo?.isClimateOnly ? 0 : activeCycle?.summary?.dose_b_count ?? 180;
+  const doseAcidAuto = selectedSensorInfo?.isClimateOnly ? 0 : activeCycle?.summary?.dose_acid_count ?? 40;
+  const totalDosesAuto = selectedSensorInfo?.isClimateOnly
+    ? 0
+    : activeCycle?.summary?.total_doses ?? doseAAuto + doseBAuto + doseAcidAuto;
   const targetEcAuto = activeCycle?.target_ec ?? selectedFac?.metrics.targetEc ?? 2.2;
   const targetPhAuto = activeCycle?.target_ph ?? selectedFac?.metrics.targetPh ?? 5.8;
 
   const envSnapshot = selectedFac
-    ? `EC ${avgEcAuto.toFixed(2)} · pH ${avgPhAuto.toFixed(2)} · VPD ${avgVpdAuto.toFixed(2)}${hwCtx?.climateCtrl ? ` (${hwCtx.climateCtrl.serial})` : ''} · ${totalDosesAuto} doses`
+    ? selectedSensorInfo?.isClimateOnly
+      ? `Air Temp ${avgTempAuto.toFixed(1)}°C · VPD ${avgVpdAuto.toFixed(2)} kPa (${selectedCtrl?.serial}) · Misters/Fans`
+      : `EC ${avgEcAuto.toFixed(2)} · pH ${avgPhAuto.toFixed(2)} · VPD ${avgVpdAuto.toFixed(2)}${hwCtx?.climateCtrl ? ` (${hwCtx.climateCtrl.serial})` : ''} · ${totalDosesAuto} doses`
     : undefined;
 
   const [facilityName, setFacilityName] = useState(
@@ -749,7 +750,7 @@ export const YieldCropDetailView: React.FC<YieldCropDetailViewProps> = ({
       controllerSerial: selectedCtrl?.serial,
       climateSerial: hwCtx?.climateCtrl?.serial || activeCycle?.climate_serial,
       sharedClimateWith: hwCtx?.sharedClimateWith.join(', ') || undefined,
-      sharedDosingWith: hwCtx?.sharedDosingWith.join(', ') || undefined,
+      sharedDosingWith: hwCtx?.sharedControllerWith.join(', ') || undefined,
       crop: cropName,
       startedAt: activeCycle?.started_at,
       totalKg: parseFloat(totalKgInput) || 0,
@@ -939,19 +940,23 @@ export const YieldCropDetailView: React.FC<YieldCropDetailViewProps> = ({
               }}
             >
               <Text style={{ fontSize: 11, fontWeight: '800', color: '#15803D' }}>
-                Auto-Filled Cycle & Dosing {selectedCtrl ? `· ${selectedCtrl.label || selectedCtrl.model} (${selectedCtrl.serial})` : ''}
+                Auto-Filled Cycle & {selectedSensorInfo?.isClimateOnly ? 'Climate Sensors' : 'Dosing'} {selectedCtrl ? `· ${selectedCtrl.label || selectedCtrl.model} (${selectedCtrl.serial})` : ''}
               </Text>
               <Text style={styles.monoSmall}>
-                {cycleDaysAuto}d cycle · Target EC {targetEcAuto.toFixed(1)} / pH {targetPhAuto.toFixed(1)} · {inTargetAuto}% in-target
+                {selectedSensorInfo?.isClimateOnly
+                  ? `${cycleDaysAuto}d cycle · Climate only (no nutrient pumps on IntelliClimate)`
+                  : `${cycleDaysAuto}d cycle · Target EC ${targetEcAuto.toFixed(1)} / pH ${targetPhAuto.toFixed(1)} · ${inTargetAuto}% in-target`}
               </Text>
               <Text style={styles.monoSmall}>{envSnapshot}</Text>
-              <Text style={{ fontSize: 10, color: '#475569' }}>
-                Pumps: Nut A {doseAAuto}x · Nut B {doseBAuto}x · Acid {doseAcidAuto}x
-                {hwCtx?.climateCtrl ? ` · Shared Climate: ${hwCtx.climateCtrl.serial}` : ''}
-              </Text>
-              {hwCtx && hwCtx.sharedDosingWith.length > 0 && (
+              {!selectedSensorInfo?.isClimateOnly && (
+                <Text style={{ fontSize: 10, color: '#475569' }}>
+                  Pumps: Nut A {doseAAuto}x · Nut B {doseBAuto}x · Acid {doseAcidAuto}x
+                  {hwCtx?.climateCtrl ? ` · Shared Climate: ${hwCtx.climateCtrl.serial}` : ''}
+                </Text>
+              )}
+              {hwCtx && hwCtx.sharedControllerWith.length > 0 && (
                 <Text style={{ fontSize: 10, fontWeight: '700', color: '#0369A1' }}>
-                  Shared dosing tank with {hwCtx.sharedDosingWith.join(', ')} — enter only {cropName} area & kg below.
+                  Shared {selectedSensorInfo?.isClimateOnly ? 'climate sensor' : 'dosing line'} with {hwCtx.sharedControllerWith.join(', ')} — enter only {cropName} area & kg below.
                 </Text>
               )}
               {hwCtx && hwCtx.sharedClimateWith.length > 0 && (

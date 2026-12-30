@@ -7,29 +7,20 @@ import type {
 
 export const STANDARD_CROP_OPTIONS: readonly string[] = [
   'Vine Tomatoes (Campari F1)',
+  'Cherry Tomatoes',
   'Snack Peppers & Cucumbers',
   'Crisphead Butter Lettuce',
   'Albion Everbearing Strawberries',
   'Sweet Basil (Genovese)',
-  'Japanese Honeydew Melons',
 ];
 
 export function normalizeCropKey(rawName: unknown): string {
   const txt = String(rawName || '')
     .trim()
     .toLowerCase()
-    .replace(/\([^)]*\)/g, ' ')
-    .replace(/[^a-z0-9\s]+/g, ' ');
-  return txt
-    .split(/\s+/)
-    .filter((w) => w && w !== 'f1' && w !== 'hydroponic' && w !== 'greenhouse')
-    .map((w) => {
-      if (w.length > 4 && w.endsWith('ies')) return `${w.slice(0, -3)}y`;
-      if (w.length > 4 && w.endsWith('oes')) return w.slice(0, -2);
-      if (w.length > 3 && w.endsWith('s') && !w.endsWith('ss')) return w.slice(0, -1);
-      return w;
-    })
-    .join('-');
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+  return txt.split(/\s+/).filter(Boolean).join('-');
 }
 
 export function getControllerCropList(ctrl?: AttachedController | null): string[] {
@@ -38,6 +29,10 @@ export function getControllerCropList(ctrl?: AttachedController | null): string[
   return Array.from(new Set(raw.map((c) => c.trim()).filter(Boolean)));
 }
 
+/**
+ * Only collapses exact case/punctuation/whitespace duplicates (never merges
+ * different varieties like "Cherry Tomatoes" into "Vine Tomatoes (Campari F1)").
+ */
 export function canonicalizeCropName(
   rawName: string,
   knownPool: readonly string[] = []
@@ -55,20 +50,9 @@ export function canonicalizeCropName(
     ])
   );
 
-  // 1. Exact or normalized slug match
   for (const candidate of combined) {
     if (candidate.toLowerCase() === trimmed.toLowerCase() || normalizeCropKey(candidate) === key) {
       return { cropName: candidate, cropKey: normalizeCropKey(candidate), matchedExisting: true };
-    }
-  }
-
-  // 2. Partial primary-word match when user types shorthand like "Tomato" or "Lettuce"
-  const shortTokens = key.split('-').filter((t) => t.length >= 4);
-  if (shortTokens.length === 1) {
-    const tok = shortTokens[0];
-    const soft = combined.find((c) => normalizeCropKey(c).split('-').includes(tok));
-    if (soft) {
-      return { cropName: soft, cropKey: normalizeCropKey(soft), matchedExisting: true };
     }
   }
 
@@ -91,11 +75,31 @@ export function parseCleanCropList(
   return out;
 }
 
+export function getControllerSensorSummary(ctrl: AttachedController): {
+  isClimateOnly: boolean;
+  sensorRoleLabel: string;
+} {
+  if (ctrl.model === 'IntelliClimate Pro') {
+    return {
+      isClimateOnly: true,
+      sensorRoleLabel:
+        'Climate Sensors & Relays (Air Temp · RH · VPD · CO2 · Misters/Fans — not nutrient dosing)',
+    };
+  }
+  const sensorNames = ctrl.sensors.map((s) => s.type.toUpperCase()).slice(0, 4).join(' · ');
+  return {
+    isClimateOnly: false,
+    sensorRoleLabel: sensorNames
+      ? `Sensors & Pumps (${sensorNames} · Nutrient/pH Dosing)`
+      : 'Nutrient & Irrigation Sensors (EC · pH · Peri Pumps & Valves)',
+  };
+}
+
 export interface ControllerHardwareContext {
   climateCtrl?: AttachedController;
   isZoneSharedClimate: boolean;
   sharedClimateWith: string[];
-  sharedDosingWith: string[];
+  sharedControllerWith: string[];
 }
 
 export function resolveControllerHardwareContext(
@@ -115,12 +119,11 @@ export function resolveControllerHardwareContext(
   const isZoneShared = Boolean(zoneClimate && !localClimate);
   const targetKey = targetCropName ? normalizeCropKey(targetCropName) : '';
 
-  const dosingCrops = getControllerCropList(ctrl);
-  const sharedDosingWith = dosingCrops.filter(
+  const ctrlCrops = getControllerCropList(ctrl);
+  const sharedControllerWith = ctrlCrops.filter(
     (c) => !targetKey || normalizeCropKey(c) !== targetKey
   );
 
-  // All crops sharing the resolved IntelliClimate Pro unit (in the facility, or across the shared zone)
   const climateFacs = localClimate
     ? [facility]
     : zoneClimate
@@ -144,7 +147,7 @@ export function resolveControllerHardwareContext(
     climateCtrl: zoneClimate,
     isZoneSharedClimate: isZoneShared,
     sharedClimateWith,
-    sharedDosingWith,
+    sharedControllerWith,
   };
 }
 
@@ -162,15 +165,11 @@ export function buildCropBatchComparison(
   maxDays?: number
 ): CropBatchComparison {
   const targetKey = normalizeCropKey(cropName);
-  const firstTok = cropName.toLowerCase().split(' ')[0];
 
   const matched = allBatches.filter((b) => {
     if (b.farmId !== farmId) return false;
     const bKey = b.cropKey || normalizeCropKey(b.crop);
-    const sameCrop =
-      bKey === targetKey ||
-      b.crop.toLowerCase() === cropName.toLowerCase() ||
-      (firstTok.length >= 4 && b.crop.toLowerCase().includes(firstTok));
+    const sameCrop = bKey === targetKey || b.crop.trim().toLowerCase() === cropName.trim().toLowerCase();
     if (!sameCrop) return false;
     if (typeof maxDays === 'number' && maxDays > 0) {
       const parsed = new Date(b.harvestDate);
