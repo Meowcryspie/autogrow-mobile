@@ -13,6 +13,7 @@ import type {
   FacilityType,
   FarmEstate,
   GatewayLogEntry,
+  GatewayLicenseInfo,
   GatewayRouteMode,
   GatewayRuntimeStatus,
   HistoricalAlarmRecord,
@@ -20,6 +21,7 @@ import type {
   OperatorProfile,
   SensorType,
   SiteTask,
+  TelemetryHistoryPoint,
   TelemetryMetrics,
   YieldBatchRecord,
   ZoneSetpoint,
@@ -188,6 +190,8 @@ export function useMobileTelemetry() {
   const [hasToken, setHasToken] = useState<boolean>(false);
   const [gatewayRuntime, setGatewayRuntime] = useState<GatewayRuntimeStatus | null>(null);
   const [linkNotice, setLinkNotice] = useState<string | null>(null);
+  const [telemetryHistory, setTelemetryHistory] = useState<Record<string, TelemetryHistoryPoint[]>>({});
+  const lastHistoryFetchRef = useRef<number>(0);
 
   const baseControllerMetrics = useMemo(
     () => deriveControllerMetrics(selectedFacility, selectedController),
@@ -1553,6 +1557,17 @@ export function useMobileTelemetry() {
           setLinkNotice(notice);
           setConnectionMode('CONNECTED');
           markGatewayConnectionStatus(verifiedGatewayId || activeCheck?.httpBaseUrl, 'ONLINE');
+          const gwQ =
+            chosenRoute === 'CLOUD_RELAY' && verifiedGatewayId
+              ? `&gatewayId=${encodeURIComponent(verifiedGatewayId)}`
+              : '';
+          fetch(`${activeCheck.httpBaseUrl}/api/telemetry/history?metric=all&limit=40${gwQ}`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((json) => {
+              if (connectGenRef.current !== myGen || !json?.series) return;
+              setTelemetryHistory(json.series);
+            })
+            .catch(() => undefined);
         };
         ws.onmessage = (event) => {
           if (connectGenRef.current !== myGen) return;
@@ -1593,6 +1608,8 @@ export function useMobileTelemetry() {
                         : base.rootzone_pore_ec,
                   };
                 });
+              } else {
+                setMetricsOverride(null);
               }
               const tickGwId = String(data.gateway_id || 'intellilink-pi');
               const tickOnline = data.relay_mode ? data.pi_relay_online !== false : true;
@@ -1613,6 +1630,12 @@ export function useMobileTelemetry() {
                     )
                   : [],
                 lastUsbScanAt: data.last_usb_scan_at,
+                dataSource: typeof data.data_source === 'string' ? data.data_source : 'STANDBY',
+                testGeneratorEnabled: Boolean(data.test_generator_enabled),
+                testRowCount: typeof data.test_row_count === 'number' ? data.test_row_count : 0,
+                liveRowCount: typeof data.live_row_count === 'number' ? data.live_row_count : 0,
+                maxTestRows: typeof data.max_test_rows === 'number' ? data.max_test_rows : 2000,
+                license: data.license || null,
                 connectedWsClients: typeof data.connected_ws_clients === 'number' ? data.connected_ws_clients : 0,
                 scadaClients: typeof data.scada_clients === 'number' ? data.scada_clients : 0,
                 mobileClients: typeof data.mobile_clients === 'number' ? data.mobile_clients : 0,
@@ -1620,6 +1643,26 @@ export function useMobileTelemetry() {
                 lastCommand: data.last_command || null,
                 relayMode: Boolean(data.relay_mode),
               });
+              const reason = String(data.reason || '');
+              const nowMs = Date.now();
+              if (
+                reason.startsWith('TEST_TELEMETRY') ||
+                reason === 'TEST_DATA_CLEARED' ||
+                (data.test_generator_enabled && nowMs - lastHistoryFetchRef.current > 4500)
+              ) {
+                lastHistoryFetchRef.current = nowMs;
+                const gwQ =
+                  chosenRoute === 'CLOUD_RELAY' && verifiedGatewayId
+                    ? `&gatewayId=${encodeURIComponent(verifiedGatewayId)}`
+                    : '';
+                fetch(`${activeCheck.httpBaseUrl}/api/telemetry/history?metric=all&limit=40${gwQ}`)
+                  .then((r) => (r.ok ? r.json() : null))
+                  .then((json) => {
+                    if (connectGenRef.current !== myGen || !json?.series) return;
+                    setTelemetryHistory(json.series);
+                  })
+                  .catch(() => undefined);
+              }
               if (data.actuators) setActuators(data.actuators);
               if (Array.isArray(data.active_alarms)) setActiveAlarms(data.active_alarms);
             }
@@ -2012,6 +2055,125 @@ export function useMobileTelemetry() {
     []
   );
 
+  const refreshTelemetryHistory = useCallback(async () => {
+    if (connectionMode === 'DEMO_SAFE' || !validatedHttpRef.current) return;
+    try {
+      const gwId = activeGateway?.id;
+      const gwQ = routeMode === 'CLOUD_RELAY' && gwId ? `&gatewayId=${encodeURIComponent(gwId)}` : '';
+      const res = await fetch(`${validatedHttpRef.current}/api/telemetry/history?metric=all&limit=40${gwQ}`);
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.series) setTelemetryHistory(json.series);
+      }
+    } catch {
+      // ignore history refresh failure
+    }
+  }, [connectionMode, routeMode, activeGateway?.id]);
+
+  const toggleTestTelemetry = useCallback(
+    async (opts: { enabled?: boolean; clearTestData?: boolean }): Promise<{
+      ok: boolean;
+      testGeneratorEnabled?: boolean;
+      testRowCount?: number;
+      error?: string;
+    }> => {
+      if (connectionMode === 'DEMO_SAFE' || !validatedHttpRef.current) {
+        return { ok: false, error: 'Connect to an IntelliLink Pi gateway first.' };
+      }
+      try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (bearerRef.current) headers.Authorization = `Bearer ${bearerRef.current}`;
+        const gwId = activeGateway?.id;
+        const gwQ = routeMode === 'CLOUD_RELAY' && gwId ? `?gatewayId=${encodeURIComponent(gwId)}` : '';
+        const res = await fetch(`${validatedHttpRef.current}/api/proto/test-telemetry${gwQ}`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            ...(typeof opts.enabled === 'boolean' ? { enabled: opts.enabled } : {}),
+            clear_test_data: Boolean(opts.clearTestData),
+          }),
+        });
+        const json = await res.json();
+        if (!res.ok) {
+          return { ok: false, error: json?.error || `HTTP ${res.status}` };
+        }
+        await refreshTelemetryHistory();
+        return {
+          ok: true,
+          testGeneratorEnabled: Boolean(json?.test_generator_enabled),
+          testRowCount: typeof json?.test_row_count === 'number' ? json.test_row_count : undefined,
+        };
+      } catch {
+        return { ok: false, error: 'Pi gateway unreachable while updating test telemetry.' };
+      }
+    },
+    [connectionMode, routeMode, activeGateway?.id, refreshTelemetryHistory]
+  );
+
+  const scanWifiNetworks = useCallback(async (): Promise<{
+    ok: boolean;
+    networks: Array<{ ssid: string; signal_dbm?: number | null; encrypted?: boolean }>;
+    error?: string;
+  }> => {
+    if (connectionMode === 'DEMO_SAFE' || !validatedHttpRef.current) {
+      return { ok: false, networks: [], error: 'Connect directly to the Pi over local LAN/AP to scan Wi-Fi.' };
+    }
+    try {
+      const res = await fetch(`${validatedHttpRef.current}/api/wifi/scan`);
+      if (!res.ok) return { ok: false, networks: [], error: `Wi-Fi scan HTTP ${res.status}` };
+      const json = await res.json();
+      return { ok: true, networks: Array.isArray(json?.networks) ? json.networks : [] };
+    } catch {
+      return { ok: false, networks: [], error: 'Pi unreachable during Wi-Fi scan.' };
+    }
+  }, [connectionMode]);
+
+  const configureWifi = useCallback(
+    async (ssid: string, password: string): Promise<{ ok: boolean; message?: string; error?: string }> => {
+      if (connectionMode === 'DEMO_SAFE' || !validatedHttpRef.current) {
+        return { ok: false, error: 'Connect directly to the Pi over local LAN/AP to set farm Wi-Fi.' };
+      }
+      try {
+        const res = await fetch(`${validatedHttpRef.current}/api/wifi/configure`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ssid, password }),
+        });
+        const json = await res.json();
+        if (!res.ok) return { ok: false, error: json?.error || `HTTP ${res.status}` };
+        return { ok: true, message: json?.message || `Saved Wi-Fi ${ssid}` };
+      } catch {
+        return { ok: false, error: 'Pi unreachable while saving Wi-Fi settings.' };
+      }
+    },
+    [connectionMode]
+  );
+
+  const updateLicense = useCallback(
+    async (patch: Partial<GatewayLicenseInfo>): Promise<{ ok: boolean; license?: GatewayLicenseInfo; error?: string }> => {
+      if (connectionMode === 'DEMO_SAFE' || !validatedHttpRef.current) {
+        return { ok: false, error: 'Connect to a Pi Gateway first.' };
+      }
+      try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (bearerRef.current) headers.Authorization = `Bearer ${bearerRef.current}`;
+        const gwId = activeGateway?.id;
+        const gwQ = routeMode === 'CLOUD_RELAY' && gwId ? `?gatewayId=${encodeURIComponent(gwId)}` : '';
+        const res = await fetch(`${validatedHttpRef.current}/api/license${gwQ}`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(patch),
+        });
+        const json = await res.json();
+        if (!res.ok) return { ok: false, error: json?.error || `HTTP ${res.status}` };
+        return { ok: true, license: json?.license };
+      } catch {
+        return { ok: false, error: 'Pi unreachable while saving license/upgrade status.' };
+      }
+    },
+    [connectionMode, routeMode, activeGateway?.id]
+  );
+
   return {
     farms,
     gateways,
@@ -2060,6 +2222,7 @@ export function useMobileTelemetry() {
     applyRecipeToFacility,
     updateOperatorProfile,
     metrics,
+    telemetryHistory,
     actuators,
     activeAlarms,
     setpoint,
@@ -2073,6 +2236,11 @@ export function useMobileTelemetry() {
     configureConnection,
     resetToDemoMode,
     sendGatewayPing,
+    toggleTestTelemetry,
+    scanWifiNetworks,
+    configureWifi,
+    updateLicense,
+    refreshTelemetryHistory,
     triggerActuatorPulse,
     acknowledgeAlarm,
   };

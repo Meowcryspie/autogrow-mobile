@@ -25,6 +25,24 @@ export type ConnectionMode = 'DEMO_SAFE' | 'CONNECTED' | 'CONNECTING' | 'OFFLINE
 
 export type GatewayRouteMode = 'DIRECT_LAN' | 'CLOUD_RELAY' | 'DEMO_SAFE';
 
+export interface GatewayLicenseInfo {
+  gateway_id?: string;
+  client_org: string;
+  plan_tier: string;
+  contract_status: string;
+  max_controllers: number;
+  approved_version: string;
+  updated_at?: string;
+}
+
+export interface TelemetryHistoryPoint {
+  metric: string;
+  value: number;
+  unit?: string;
+  source: string;
+  recorded_at: string;
+}
+
 export interface GatewayRuntimeStatus {
   gatewayId: string;
   hardwareUid: string;
@@ -35,6 +53,12 @@ export interface GatewayRuntimeStatus {
   controllerAttached: boolean;
   usbDevices: Array<{ port: string; model: string; serial: string; status: string }>;
   lastUsbScanAt?: string;
+  dataSource?: string;
+  testGeneratorEnabled?: boolean;
+  testRowCount?: number;
+  liveRowCount?: number;
+  maxTestRows?: number;
+  license?: GatewayLicenseInfo | null;
   connectedWsClients: number;
   scadaClients: number;
   mobileClients: number;

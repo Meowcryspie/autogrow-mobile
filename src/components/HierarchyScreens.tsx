@@ -30,6 +30,7 @@ import type {
   IntelliLinkGateway,
   SiteTask,
 } from '../types/telemetry';
+import type { MobileAppRole } from '../utils/authSession';
 import type {
   AddFacilityInput,
   AddFarmInput,
@@ -700,6 +701,7 @@ interface ControllersListViewProps {
     error?: string;
   }>;
   cloudEndpointUrl?: string;
+  userRole?: MobileAppRole;
 }
 
 export const ControllersListView: React.FC<ControllersListViewProps> = ({
@@ -714,7 +716,9 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
   onRescanGateway,
   onRenameController,
   onDeleteController,
+  userRole = 'superadmin',
 }) => {
+  const isSuperAdmin = userRole === 'superadmin';
   const facilityGateways = (() => {
     const matched: IntelliLinkGateway[] = [];
     const seen = new Set<string>();
@@ -895,12 +899,12 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
           .slice(0, 4);
         const runtimeUsb: string[] =
           gatewayRuntime &&
-          gatewayRuntime.gatewayId.toLowerCase() === gw.id.toLowerCase()
+            gatewayRuntime.gatewayId.toLowerCase() === gw.id.toLowerCase()
             ? gatewayRuntime.usbDevices.map((d) =>
-                typeof d === 'string'
-                  ? d
-                  : `${d.port} · ${d.model} (${d.serial})`
-              )
+              typeof d === 'string'
+                ? d
+                : `${d.port} · ${d.model} (${d.serial})`
+            )
             : [];
         const rawScannedList = Array.from(
           new Set([...(scannedUsbEntries[gw.id] || []), ...runtimeUsb])
@@ -1156,7 +1160,11 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                               <Pencil size={10} color="#4B5563" />
                               <Text style={styles.crumbChipText}>
-                                {isEditingName ? 'Close' : 'Rename / Remove Device'}
+                                {isEditingName
+                                  ? 'Close'
+                                  : isSuperAdmin
+                                    ? 'Rename / Remove Device'
+                                    : 'Rename Device'}
                               </Text>
                             </View>
                           </TouchableOpacity>
@@ -1178,18 +1186,20 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
                               >
                                 <Text style={styles.primaryDarkBtnText}>Save Name</Text>
                               </TouchableOpacity>
-                              <TouchableOpacity
-                                style={[
-                                  styles.secondaryOutlineBtn,
-                                  { marginTop: 0, borderColor: '#FCA5A5', backgroundColor: '#FEF2F2' },
-                                ]}
-                                onPress={() => removeCtrl(ctrl.id)}
-                              >
-                                <Trash2 size={13} color="#DC2626" />
-                                <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#DC2626' }}>
-                                  Remove
-                                </Text>
-                              </TouchableOpacity>
+                              {isSuperAdmin && (
+                                <TouchableOpacity
+                                  style={[
+                                    styles.secondaryOutlineBtn,
+                                    { marginTop: 0, borderColor: '#FCA5A5', backgroundColor: '#FEF2F2' },
+                                  ]}
+                                  onPress={() => removeCtrl(ctrl.id)}
+                                >
+                                  <Trash2 size={13} color="#DC2626" />
+                                  <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#DC2626' }}>
+                                    Remove
+                                  </Text>
+                                </TouchableOpacity>
+                              )}
                             </View>
                           </View>
                         )}
@@ -1294,25 +1304,27 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
                     ) : null}
                   </View>
 
-                  <TouchableOpacity
-                    onPress={() => {
-                      void handleBusScan(gw.id);
-                    }}
-                    style={{
-                      backgroundColor: '#15803D',
-                      paddingVertical: 9,
-                      borderRadius: 8,
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      flexDirection: 'row',
-                      gap: 6,
-                    }}
-                  >
-                    <RefreshCw size={13} color="#FFFFFF" />
-                    <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>
-                      Scan USB Bus
-                    </Text>
-                  </TouchableOpacity>
+                  {isSuperAdmin && (
+                    <TouchableOpacity
+                      onPress={() => {
+                        void handleBusScan(gw.id);
+                      }}
+                      style={{
+                        backgroundColor: '#15803D',
+                        paddingVertical: 9,
+                        borderRadius: 8,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        flexDirection: 'row',
+                        gap: 6,
+                      }}
+                    >
+                      <RefreshCw size={13} color="#FFFFFF" />
+                      <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>
+                        Scan USB Bus
+                      </Text>
+                    </TouchableOpacity>
+                  )}
 
                   {gwNotice ? (
                     <Text style={{ fontSize: 11, fontWeight: '700', color: '#34D399' }}>
@@ -1638,6 +1650,7 @@ interface LinkControllerViewProps {
     facilityId: string,
     cropName: string
   ) => { ok: true; crops: string[] } | { ok: false; error: string };
+  userRole?: MobileAppRole;
 }
 
 export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
@@ -1645,7 +1658,9 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
   facility,
   gateways,
   onLink,
+  userRole = 'superadmin',
 }) => {
+  const isSuperAdmin = userRole === 'superadmin';
   const defaultGw =
     gateways.find((g) => g.facilityIds?.includes(facility.id)) ||
     gateways.find((g) => g.farmId === farm.id) ||
@@ -1752,16 +1767,18 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
           >
             <Text style={styles.primaryDarkBtnText}>Decode Input</Text>
           </TouchableOpacity>
-          <TouchableOpacity
-            style={[styles.secondaryOutlineBtn, { flex: 1, marginTop: 0 }]}
-            onPress={() => {
-              const sample = `AG-QR|serial=ID-8820-NZ|model=IntelliDose Controller|pi=${defaultGw.id}|port=USB-2`;
-              setQrInput(sample);
-              applyQrString(sample);
-            }}
-          >
-            <Text style={styles.secondaryOutlineText}>Sample Sticker</Text>
-          </TouchableOpacity>
+          {isSuperAdmin && (
+            <TouchableOpacity
+              style={[styles.secondaryOutlineBtn, { flex: 1, marginTop: 0 }]}
+              onPress={() => {
+                const sample = `AG-QR|serial=ID-8820-NZ|model=IntelliDose Controller|pi=${defaultGw.id}|port=USB-2`;
+                setQrInput(sample);
+                applyQrString(sample);
+              }}
+            >
+              <Text style={styles.secondaryOutlineText}>Sample Sticker</Text>
+            </TouchableOpacity>
+          )}
         </View>
         {qrFeedback && <Text style={styles.successText}>{qrFeedback}</Text>}
       </View>

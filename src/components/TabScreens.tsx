@@ -26,14 +26,17 @@ import type {
   CropRecipe,
   FacilityNode,
   FarmEstate,
+  GatewayLicenseInfo,
   GatewayRouteMode,
   GatewayRuntimeStatus,
   HistoricalAlarmRecord,
   IntelliLinkGateway,
   OperatorProfile,
   StandardTimeFilter,
+  TelemetryHistoryPoint,
   YieldBatchRecord,
 } from '../types/telemetry';
+import type { MobileAppRole } from '../utils/authSession';
 import type {
   DerivedThresholdBreach,
   RecordHarvestInput,
@@ -55,6 +58,8 @@ interface TrendsHubViewProps {
   selectedFarmId: string;
   timeframe: StandardTimeFilter;
   gateways: IntelliLinkGateway[];
+  telemetryHistory?: Record<string, TelemetryHistoryPoint[]>;
+  testGeneratorEnabled?: boolean;
   onInspectFacility: (farmId: string, facilityId: string, controllerId?: string) => void;
 }
 
@@ -63,54 +68,78 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
   selectedFarmId,
   timeframe,
   gateways,
+  telemetryHistory = {},
+  testGeneratorEnabled = false,
   onInspectFacility,
 }) => {
   const activeFarm = farms.find((f) => f.id === selectedFarmId) || farms[0];
 
   const growingFacs = activeFarm.facilities.filter((fac) => fac.metrics.ec > 0);
+  const ecHist = telemetryHistory.ec || [];
+  const phHist = telemetryHistory.ph || [];
+  const vpdHist = telemetryHistory.vpd || [];
+
   const avgEc =
-    growingFacs.length > 0
-      ? growingFacs.reduce((s, fac) => s + fac.metrics.ec, 0) / growingFacs.length
-      : 2.0;
+    ecHist.length > 0
+      ? ecHist[ecHist.length - 1].value
+      : growingFacs.length > 0
+        ? growingFacs.reduce((s, fac) => s + fac.metrics.ec, 0) / growingFacs.length
+        : 2.0;
   const avgPh =
-    growingFacs.length > 0
-      ? growingFacs.reduce((s, fac) => s + fac.metrics.ph, 0) / growingFacs.length
-      : 5.85;
+    phHist.length > 0
+      ? phHist[phHist.length - 1].value
+      : growingFacs.length > 0
+        ? growingFacs.reduce((s, fac) => s + fac.metrics.ph, 0) / growingFacs.length
+        : 5.85;
   const avgVpd =
-    growingFacs.length > 0
-      ? growingFacs.reduce((s, fac) => s + fac.metrics.vpd, 0) / growingFacs.length
-      : 1.05;
+    vpdHist.length > 0
+      ? vpdHist[vpdHist.length - 1].value
+      : growingFacs.length > 0
+        ? growingFacs.reduce((s, fac) => s + fac.metrics.vpd, 0) / growingFacs.length
+        : 1.05;
 
   const hasAttn = activeFarm.facilities.some((f) =>
     f.controllers.some((c) => c.status === 'ATTENTION')
   );
   const ecSeries =
-    timeframe === '24H'
-      ? [avgEc - 0.14, avgEc - 0.08, avgEc - 0.02, hasAttn ? 1.32 : avgEc + 0.09, avgEc + 0.03, avgEc - 0.04, avgEc]
-      : timeframe === '7D'
-        ? [avgEc - 0.22, hasAttn ? 1.34 : avgEc - 0.12, avgEc + 0.08, avgEc + 0.15, avgEc - 0.06, avgEc + 0.04, avgEc]
-        : [avgEc - 0.26, avgEc - 0.15, avgEc + 0.11, hasAttn ? 1.36 : avgEc + 0.18, avgEc - 0.05, avgEc + 0.06, avgEc];
+    ecHist.length >= 2
+      ? ecHist.slice(-14).map((p) => p.value)
+      : timeframe === '24H'
+        ? [avgEc - 0.14, avgEc - 0.08, avgEc - 0.02, hasAttn ? 1.32 : avgEc + 0.09, avgEc + 0.03, avgEc - 0.04, avgEc]
+        : timeframe === '7D'
+          ? [avgEc - 0.22, hasAttn ? 1.34 : avgEc - 0.12, avgEc + 0.08, avgEc + 0.15, avgEc - 0.06, avgEc + 0.04, avgEc]
+          : [avgEc - 0.26, avgEc - 0.15, avgEc + 0.11, hasAttn ? 1.36 : avgEc + 0.18, avgEc - 0.05, avgEc + 0.06, avgEc];
   const phSeries =
-    timeframe === '24H'
-      ? [avgPh - 0.12, avgPh - 0.04, avgPh + 0.05, hasAttn ? 6.28 : avgPh + 0.12, avgPh + 0.04, avgPh - 0.02, avgPh]
-      : timeframe === '7D'
-        ? [avgPh - 0.18, avgPh - 0.05, avgPh + 0.14, hasAttn ? 6.32 : avgPh + 0.09, avgPh - 0.08, avgPh + 0.03, avgPh]
-        : [avgPh - 0.14, avgPh + 0.06, hasAttn ? 6.31 : avgPh + 0.11, avgPh - 0.09, avgPh + 0.05, avgPh + 0.02, avgPh];
+    phHist.length >= 2
+      ? phHist.slice(-14).map((p) => p.value)
+      : timeframe === '24H'
+        ? [avgPh - 0.12, avgPh - 0.04, avgPh + 0.05, hasAttn ? 6.28 : avgPh + 0.12, avgPh + 0.04, avgPh - 0.02, avgPh]
+        : timeframe === '7D'
+          ? [avgPh - 0.18, avgPh - 0.05, avgPh + 0.14, hasAttn ? 6.32 : avgPh + 0.09, avgPh - 0.08, avgPh + 0.03, avgPh]
+          : [avgPh - 0.14, avgPh + 0.06, hasAttn ? 6.31 : avgPh + 0.11, avgPh - 0.09, avgPh + 0.05, avgPh + 0.02, avgPh];
   const vpdSeries =
-    timeframe === '24H'
-      ? [avgVpd - 0.18, avgVpd - 0.06, avgVpd + 0.14, avgVpd + 0.21, avgVpd + 0.09, avgVpd - 0.03, avgVpd]
-      : [avgVpd - 0.12, avgVpd + 0.08, avgVpd + 0.18, avgVpd - 0.05, avgVpd + 0.1, avgVpd + 0.02, avgVpd];
+    vpdHist.length >= 2
+      ? vpdHist.slice(-14).map((p) => p.value)
+      : timeframe === '24H'
+        ? [avgVpd - 0.18, avgVpd - 0.06, avgVpd + 0.14, avgVpd + 0.21, avgVpd + 0.09, avgVpd - 0.03, avgVpd]
+        : [avgVpd - 0.12, avgVpd + 0.08, avgVpd + 0.18, avgVpd - 0.05, avgVpd + 0.1, avgVpd + 0.02, avgVpd];
 
   const timeLabels =
-    timeframe === '24H'
-      ? ['00:00', '08:00', '16:00', 'Now']
-      : timeframe === '7D'
-        ? ['7d', '5d', '2d', 'Today']
-        : timeframe === '30D'
-          ? ['30d', '20d', '10d', 'Today']
-          : timeframe === '90D'
-            ? ['90d', '60d', '30d', 'Today']
-            : ['12m', '8m', '4m', 'Now'];
+    ecHist.length >= 2
+      ? [
+          ecHist[0].recorded_at.slice(11, 16),
+          `${ecHist.length} SQLite pts${testGeneratorEnabled ? ' (TEST)' : ''}`,
+          ecHist[ecHist.length - 1].recorded_at.slice(11, 16),
+        ]
+      : timeframe === '24H'
+        ? ['00:00', '08:00', '16:00', 'Now']
+        : timeframe === '7D'
+          ? ['7d', '5d', '2d', 'Today']
+          : timeframe === '30D'
+            ? ['30d', '20d', '10d', 'Today']
+            : timeframe === '90D'
+              ? ['90d', '60d', '30d', 'Today']
+              : ['12m', '8m', '4m', 'Now'];
 
   const farmGateways = gateways.filter((g) => g.farmId === activeFarm.id);
 
@@ -1271,6 +1300,22 @@ interface ProfileViewProps {
   routeMode: GatewayRouteMode;
   gatewayRuntime: GatewayRuntimeStatus | null;
   linkNotice: string | null;
+  userRole?: MobileAppRole;
+  authEmail?: string;
+  onSignOut?: () => void;
+  onToggleTestTelemetry?: (opts: { enabled?: boolean; clearTestData?: boolean }) => Promise<{
+    ok: boolean;
+    testGeneratorEnabled?: boolean;
+    testRowCount?: number;
+    error?: string;
+  }>;
+  onScanWifi?: () => Promise<{
+    ok: boolean;
+    networks: Array<{ ssid: string; signal_dbm?: number | null; encrypted?: boolean }>;
+    error?: string;
+  }>;
+  onConfigureWifi?: (ssid: string, password: string) => Promise<{ ok: boolean; message?: string; error?: string }>;
+  onUpdateLicense?: (patch: Partial<GatewayLicenseInfo>) => Promise<{ ok: boolean; license?: GatewayLicenseInfo; error?: string }>;
   onUpdateProfile: (
     nextProfile: OperatorProfile
   ) => { ok: true } | { ok: false; error: string };
@@ -1294,12 +1339,28 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   routeMode,
   gatewayRuntime,
   linkNotice,
+  userRole = 'superadmin',
+  authEmail,
+  onSignOut,
+  onToggleTestTelemetry,
+  onScanWifi,
+  onConfigureWifi,
+  onUpdateLicense,
   onUpdateProfile,
   onConfigureConnection,
   onResetCredentials,
   onSendPing,
   onScanUsb,
 }) => {
+  const isSuperAdmin = userRole === 'superadmin';
+  const [showSuperadminTools, setShowSuperadminTools] = useState(false);
+  const [wifiSsids, setWifiSsids] = useState<Array<{ ssid: string; signal_dbm?: number | null }>>([]);
+  const [wifiSsidInput, setWifiSsidInput] = useState('');
+  const [wifiPassInput, setWifiPassInput] = useState('');
+  const [adminMsg, setAdminMsg] = useState<string | null>(null);
+  const [adminErr, setAdminErr] = useState<string | null>(null);
+  const [approvedVerInput, setApprovedVerInput] = useState('1.1.0');
+  const [planTierInput, setPlanTierInput] = useState('Commercial Pro');
   const [showSiteWalkthrough, setShowSiteWalkthrough] = useState(false);
   const [showRecipeManual, setShowRecipeManual] = useState(false);
   const [fullName, setFullName] = useState(operatorProfile.fullName);
@@ -1446,10 +1507,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               style={styles.textInput}
             />
           </View>
-          <View>
-            <Text style={styles.inputLabel}>Role</Text>
-            <TextInput value={role} onChangeText={setRole} style={styles.textInput} />
-          </View>
+          {isSuperAdmin && (
+            <View>
+              <Text style={styles.inputLabel}>Role</Text>
+              <TextInput value={role} onChangeText={setRole} style={styles.textInput} />
+            </View>
+          )}
         </View>
 
         <Text style={[styles.inputLabel, { marginTop: 10 }]}>Display Units</Text>
@@ -1589,59 +1652,296 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         )}
       </View>
 
-      {/* Expo Cloud CDN OTA Updater */}
+      {/* Signed-In Session, Plan & Sign Out (Visible to Both Customer and Superadmin) */}
       <View style={styles.whiteCard}>
-        <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#111827', marginBottom: 4 }}>
-          App Version, Camera Driver & OTA Updates
-        </Text>
-        <Text style={{ fontSize: 11.5, color: '#6B7280', marginBottom: 4 }}>
-          Version 1.0.0 · Channel:{' '}
-          {Updates.channel || (Platform.OS === 'web' ? 'web' : 'expo-go / local')}
-          {Updates.updateId ? ` · OTA ${Updates.updateId.slice(0, 8)}` : ''}
-        </Text>
-        <Text
-          style={{
-            fontSize: 11.5,
-            fontWeight: '700',
-            color: hasNativeCameraDriver() ? '#15803D' : '#B45309',
-            marginBottom: 8,
-          }}
-        >
-          {Platform.OS === 'web'
-            ? 'Web QR Mode: Browser Camera + Payload Input'
-            : hasNativeCameraDriver()
-              ? 'Native Camera QR Driver: Installed & Ready'
-              : 'Camera QR Driver: Missing (Installed Dec-1 APK · Manual IP/QR works, install new APK for Camera)'}
-        </Text>
-        {otaStatusMsg && (
-          <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#15803D', marginBottom: 8 }}>
-            {otaStatusMsg}
-          </Text>
-        )}
-        <View style={{ gap: 8 }}>
-          {!hasNativeCameraDriver() && Platform.OS !== 'web' && (
+        <View style={styles.rowBetweenCenter}>
+          <View style={{ flex: 1, minWidth: 140 }}>
+            <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#111827' }}>
+              Account Access · {isSuperAdmin ? 'SUPERADMIN' : 'CUSTOMER'}
+            </Text>
+            {authEmail ? (
+              <Text style={[styles.mutedSmall, { marginTop: 2 }]}>{authEmail}</Text>
+            ) : null}
+          </View>
+          {onSignOut && (
             <TouchableOpacity
-              style={[styles.primaryEmeraldBtn, { paddingVertical: 10 }]}
-              onPress={() => {
-                void Linking.openURL(LATEST_CAMERA_APK_URL);
+              onPress={onSignOut}
+              style={{
+                paddingVertical: 6,
+                paddingHorizontal: 11,
+                borderRadius: 7,
+                borderWidth: 1,
+                borderColor: '#CBD5E1',
+                backgroundColor: '#F8FAFC',
               }}
             >
-              <Text style={styles.primaryDarkBtnText}>Download Latest Camera APK</Text>
+              <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#334155' }}>Sign Out</Text>
             </TouchableOpacity>
           )}
-          <TouchableOpacity
-            style={[styles.secondaryOutlineBtn, { marginTop: 0 }]}
-            disabled={isCheckingOta}
-            onPress={handleCheckOtaUpdate}
-          >
-            <Text style={styles.secondaryOutlineText}>
-              {isCheckingOta ? 'Checking...' : 'Check for OTA Update'}
-            </Text>
-          </TouchableOpacity>
         </View>
+        <Text style={[styles.mutedSmall, { marginTop: 6 }]}>
+          Plan: {gatewayRuntime?.license?.plan_tier || 'Commercial Pro'} ({gatewayRuntime?.license?.contract_status || 'ACTIVE'}) · Software v{gatewayRuntime?.license?.approved_version || '1.0.0'}
+        </Text>
       </View>
 
-      {/* Direct IntelliLink Pi Connection */}
+      {/* Expo Cloud CDN OTA Updater (Superadmin Only) */}
+      {isSuperAdmin && (
+        <View style={styles.whiteCard}>
+          <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#111827', marginBottom: 4 }}>
+            App Version, Camera Driver & OTA Updates
+          </Text>
+          <Text style={{ fontSize: 11.5, color: '#6B7280', marginBottom: 4 }}>
+            Version 1.0.0 · Channel:{' '}
+            {Updates.channel || (Platform.OS === 'web' ? 'web' : 'expo-go / local')}
+            {Updates.updateId ? ` · OTA ${Updates.updateId.slice(0, 8)}` : ''}
+          </Text>
+          <Text
+            style={{
+              fontSize: 11.5,
+              fontWeight: '700',
+              color: hasNativeCameraDriver() ? '#15803D' : '#B45309',
+              marginBottom: 8,
+            }}
+          >
+            {Platform.OS === 'web'
+              ? 'Web QR Mode: Browser Camera + Payload Input'
+              : hasNativeCameraDriver()
+                ? 'Native Camera QR Driver: Installed & Ready'
+                : 'Native Drivers Missing (Old APK blocks Camera & http:// Pi IP — install new APK below)'}
+          </Text>
+          {otaStatusMsg && (
+            <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#15803D', marginBottom: 8 }}>
+              {otaStatusMsg}
+            </Text>
+          )}
+          <View style={{ gap: 8 }}>
+            {!hasNativeCameraDriver() && Platform.OS !== 'web' && (
+              <TouchableOpacity
+                style={[styles.primaryEmeraldBtn, { paddingVertical: 10 }]}
+                onPress={() => {
+                  void Linking.openURL(LATEST_CAMERA_APK_URL);
+                }}
+              >
+                <Text style={styles.primaryDarkBtnText}>Download Latest Camera APK</Text>
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity
+              style={[styles.secondaryOutlineBtn, { marginTop: 0 }]}
+              disabled={isCheckingOta}
+              onPress={handleCheckOtaUpdate}
+            >
+              <Text style={styles.secondaryOutlineText}>
+                {isCheckingOta ? 'Checking...' : 'Check for OTA Update'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      )}
+
+      {/* Superadmin Commissioning: Test Readings ON/OFF, Wi-Fi Setup & Contract Upgrades */}
+      {isSuperAdmin && (
+        <View style={styles.whiteCard}>
+          <TouchableOpacity
+            style={styles.rowBetweenCenter}
+            onPress={() => setShowSuperadminTools((v) => !v)}
+          >
+            <View style={[styles.rowGap8, { flex: 1, minWidth: 0 }]}>
+              <ShieldCheck size={16} color="#15803D" />
+              <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#0F172A', flex: 1 }}>
+                Superadmin · Test Readings, Wi-Fi & Upgrades
+              </Text>
+            </View>
+            <Text style={{ fontSize: 11, fontWeight: '700', color: '#15803D' }}>
+              {showSuperadminTools ? 'Hide' : 'Open'}
+            </Text>
+          </TouchableOpacity>
+
+          {showSuperadminTools && (
+            <View style={{ marginTop: 10, gap: 10 }}>
+              {/* 1. Test Reading Generator (Pi SQLite FIFO Ring Buffer) */}
+              <View
+                style={{
+                  borderWidth: 1,
+                  borderColor: gatewayRuntime?.testGeneratorEnabled ? '#F59E0B' : '#E2E8F0',
+                  backgroundColor: gatewayRuntime?.testGeneratorEnabled ? '#FFFBEB' : '#F8FAFC',
+                  borderRadius: 10,
+                  padding: 10,
+                  gap: 6,
+                }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '800', color: '#0F172A' }}>
+                  Test Sensor Generator ({gatewayRuntime?.testGeneratorEnabled ? 'ON' : 'OFF'})
+                </Text>
+                <Text style={styles.mutedSmall}>
+                  Writes real 5s readings to Pi SQLite FIFO ({gatewayRuntime?.testRowCount ?? 0} / {gatewayRuntime?.maxTestRows ?? 2000} rows) so Trends & Charts show stored history.
+                </Text>
+                <View style={styles.actionPairRow}>
+                  <TouchableOpacity
+                    style={[
+                      styles.primaryEmeraldBtn,
+                      {
+                        flex: 1,
+                        paddingVertical: 8,
+                        backgroundColor: gatewayRuntime?.testGeneratorEnabled ? '#B45309' : '#15803D',
+                      },
+                    ]}
+                    onPress={async () => {
+                      setAdminErr(null);
+                      setAdminMsg(null);
+                      if (!onToggleTestTelemetry) return;
+                      const nextOn = !gatewayRuntime?.testGeneratorEnabled;
+                      const res = await onToggleTestTelemetry({ enabled: nextOn });
+                      if (!res.ok) setAdminErr(res.error || 'Failed to toggle test readings.');
+                      else setAdminMsg(`Test Readings turned ${nextOn ? 'ON' : 'OFF'} (${res.testRowCount ?? 0} rows).`);
+                    }}
+                  >
+                    <Text style={styles.primaryDarkBtnText}>
+                      {gatewayRuntime?.testGeneratorEnabled ? 'Turn Test Readings OFF' : 'Turn Test Readings ON'}
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    style={[
+                      styles.secondaryOutlineBtn,
+                      { marginTop: 0, borderColor: '#FCA5A5', backgroundColor: '#FEF2F2', paddingHorizontal: 12 },
+                    ]}
+                    onPress={async () => {
+                      setAdminErr(null);
+                      setAdminMsg(null);
+                      if (!onToggleTestTelemetry) return;
+                      const res = await onToggleTestTelemetry({ clearTestData: true });
+                      if (!res.ok) setAdminErr(res.error || 'Clear failed.');
+                      else setAdminMsg('Cleared all TEST_GENERATOR rows from Pi SQLite.');
+                    }}
+                  >
+                    <Text style={{ fontSize: 11.5, fontWeight: '700', color: '#DC2626' }}>Clear</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              {/* 2. On-Site 2.4 GHz Pi Wi-Fi Provisioning */}
+              <View style={{ borderTopWidth: 1, borderTopColor: '#E5E7EB', paddingTop: 10, gap: 6 }}>
+                <View style={styles.rowBetweenCenter}>
+                  <Text style={styles.inputLabel}>On-Site Pi Wi-Fi Setup (2.4 GHz)</Text>
+                  <TouchableOpacity
+                    onPress={async () => {
+                      setAdminErr(null);
+                      setAdminMsg(null);
+                      if (!onScanWifi) return;
+                      const res = await onScanWifi();
+                      if (!res.ok) setAdminErr(res.error || 'Wi-Fi scan failed.');
+                      else {
+                        setWifiSsids(res.networks);
+                        setAdminMsg(`Scanned ${res.networks.length} nearby Wi-Fi network(s).`);
+                      }
+                    }}
+                    style={styles.crumbChip}
+                  >
+                    <Text style={[styles.crumbChipText, { color: '#0369A1' }]}>Scan Wi-Fi</Text>
+                  </TouchableOpacity>
+                </View>
+                {wifiSsids.length > 0 && (
+                  <View style={styles.presetRow}>
+                    {wifiSsids.map((n) => (
+                      <TouchableOpacity
+                        key={n.ssid}
+                        style={[styles.presetBtn, wifiSsidInput === n.ssid && styles.presetBtnActive]}
+                        onPress={() => setWifiSsidInput(n.ssid)}
+                      >
+                        <Text style={[styles.presetText, wifiSsidInput === n.ssid && styles.presetTextActive]}>
+                          {n.ssid}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                )}
+                <TextInput
+                  value={wifiSsidInput}
+                  onChangeText={setWifiSsidInput}
+                  placeholder="Farm 2.4 GHz Wi-Fi SSID"
+                  placeholderTextColor="#9CA3AF"
+                  autoCapitalize="none"
+                  style={styles.textInput}
+                />
+                <TextInput
+                  value={wifiPassInput}
+                  onChangeText={setWifiPassInput}
+                  placeholder="Wi-Fi Password"
+                  placeholderTextColor="#9CA3AF"
+                  secureTextEntry
+                  autoCapitalize="none"
+                  style={styles.textInput}
+                />
+                <TouchableOpacity
+                  style={styles.primaryDarkBtn}
+                  onPress={async () => {
+                    setAdminErr(null);
+                    setAdminMsg(null);
+                    if (!onConfigureWifi) return;
+                    const res = await onConfigureWifi(wifiSsidInput.trim(), wifiPassInput);
+                    if (!res.ok) setAdminErr(res.error || 'Wi-Fi config failed.');
+                    else {
+                      setWifiPassInput('');
+                      setAdminMsg(res.message || 'Saved farm Wi-Fi on Pi.');
+                    }
+                  }}
+                >
+                  <Wifi size={14} color="#34D399" />
+                  <Text style={styles.primaryDarkBtnText}>Save Wi-Fi to Pi</Text>
+                </TouchableOpacity>
+              </View>
+
+              {/* 3. Contract & Paid Upgrade Approval */}
+              <View style={{ borderTopWidth: 1, borderTopColor: '#E5E7EB', paddingTop: 10, gap: 6 }}>
+                <Text style={styles.inputLabel}>Contract Tier & Paid Software Upgrade</Text>
+                <View style={styles.presetRow}>
+                  {['Starter Single-Bay', 'Commercial Pro', 'Enterprise Multi-Farm'].map((tier) => (
+                    <TouchableOpacity
+                      key={tier}
+                      style={[styles.presetBtn, planTierInput === tier && styles.presetBtnActive]}
+                      onPress={() => setPlanTierInput(tier)}
+                    >
+                      <Text style={[styles.presetText, planTierInput === tier && styles.presetTextActive]}>
+                        {tier}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+                <TextInput
+                  value={approvedVerInput}
+                  onChangeText={setApprovedVerInput}
+                  placeholder="Approved version (e.g. 1.1.0)"
+                  style={styles.textInput}
+                />
+                <View style={styles.actionPairRow}>
+                  <TouchableOpacity
+                    style={[styles.primaryEmeraldBtn, { flex: 1, paddingVertical: 8 }]}
+                    onPress={async () => {
+                      setAdminErr(null);
+                      setAdminMsg(null);
+                      if (!onUpdateLicense) return;
+                      const res = await onUpdateLicense({
+                        plan_tier: planTierInput,
+                        contract_status: 'UPGRADE_READY',
+                        approved_version: approvedVerInput.trim() || '1.1.0',
+                      });
+                      if (!res.ok) setAdminErr(res.error || 'License update failed.');
+                      else setAdminMsg(`Approved ${planTierInput} upgrade v${approvedVerInput.trim() || '1.1.0'}.`);
+                    }}
+                  >
+                    <Text style={styles.primaryDarkBtnText}>Approve Paid Upgrade</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              {adminErr && <Text style={styles.errorText}>{adminErr}</Text>}
+              {adminMsg && <Text style={styles.successText}>{adminMsg}</Text>}
+            </View>
+          )}
+        </View>
+      )}
+
+      {/* Direct IntelliLink Pi Connection (Superadmin Only) */}
+      {isSuperAdmin && (
       <View style={styles.whiteCard}>
         <TouchableOpacity
           style={styles.rowBetweenCenter}
@@ -1759,8 +2059,9 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </View>
             )}
 
-            {linkNotice && <Text style={[styles.mutedSmall, { marginTop: 6, color: '#B45309' }]}>{linkNotice}</Text>}
-            {errorMsg && <Text style={styles.errorText}>{errorMsg}</Text>}
+            {(errorMsg || linkNotice) && (
+              <Text style={styles.errorText}>{errorMsg || linkNotice}</Text>
+            )}
             {statusMsg && <Text style={styles.successText}>{statusMsg}</Text>}
 
             <TouchableOpacity
@@ -1779,6 +2080,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </View>
         )}
       </View>
+      )}
     </View>
   );
 };

@@ -33,7 +33,13 @@ import {
   X,
 } from 'lucide-react-native';
 import { QrScannerModal } from '../components/QrScannerModal';
+import { MobileLoginScreen } from '../components/MobileLoginScreen';
 import { buildGatewayQrPayload, parseGatewayQrPayload } from '../utils/qrParser';
+import {
+  loadMobileAuthSession,
+  saveMobileAuthSession,
+  type MobileAuthSession,
+} from '../utils/authSession';
 import { useMobileTelemetry } from '../hooks/useMobileTelemetry';
 import { EcGaugeSvg } from '../components/graphics/NativeGraphics';
 import {
@@ -67,6 +73,20 @@ import { mobileStyles as styles } from '../styles/mobileStyles';
 export const AutogrowMobileApp: React.FC = () => {
   const { width } = useWindowDimensions();
   const isWideWeb = Platform.OS === 'web' && width > 560;
+  const [authReady, setAuthReady] = useState(false);
+  const [authSession, setAuthSession] = useState<MobileAuthSession | null>(null);
+
+  useEffect(() => {
+    let mounted = true;
+    loadMobileAuthSession().then((sess) => {
+      if (!mounted) return;
+      setAuthSession(sess);
+      setAuthReady(true);
+    });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const {
     farms,
@@ -112,6 +132,7 @@ export const AutogrowMobileApp: React.FC = () => {
     applyRecipeToFacility,
     updateOperatorProfile,
     metrics,
+    telemetryHistory,
     actuators,
     activeAlarms,
     setpoint,
@@ -125,6 +146,10 @@ export const AutogrowMobileApp: React.FC = () => {
     configureConnection,
     resetToDemoMode,
     sendGatewayPing,
+    toggleTestTelemetry,
+    scanWifiNetworks,
+    configureWifi,
+    updateLicense,
     triggerActuatorPulse,
     acknowledgeAlarm,
   } = useMobileTelemetry();
@@ -373,10 +398,16 @@ export const AutogrowMobileApp: React.FC = () => {
     setTimeout(() => setPulseFeedback(null), 2800);
   };
 
+  const isSuperAdmin = !authSession || authSession.role === 'superadmin';
+
   const isWaitingForUsb =
     connectionMode === 'CONNECTED' &&
     routeMode !== 'DEMO_SAFE' &&
-    Boolean(gatewayRuntime && !gatewayRuntime.controllerAttached);
+    Boolean(
+      gatewayRuntime &&
+        !gatewayRuntime.controllerAttached &&
+        !gatewayRuntime.testGeneratorEnabled
+    );
 
   const statusBadgeText =
     connectionMode === 'CONNECTED'
@@ -527,6 +558,18 @@ export const AutogrowMobileApp: React.FC = () => {
         ? styles.scrollContentDeep
         : styles.scrollContent;
 
+  if (!authReady) {
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: '#0F172A', justifyContent: 'center', alignItems: 'center' }}>
+        <Text style={{ color: '#94A3B8', fontSize: 13, fontWeight: '700' }}>Loading Autogrow session...</Text>
+      </SafeAreaView>
+    );
+  }
+
+  if (!authSession) {
+    return <MobileLoginScreen onSignedIn={setAuthSession} />;
+  }
+
   return (
     <SafeAreaView style={[styles.safeRoot, isWideWeb && styles.wideRoot]}>
       <View
@@ -542,6 +585,23 @@ export const AutogrowMobileApp: React.FC = () => {
           style={styles.scrollBody}
           contentContainerStyle={scrollPaddingStyle}
         >
+          {gatewayRuntime?.testGeneratorEnabled && (
+            <View
+              style={{
+                backgroundColor: '#FFFBEB',
+                borderWidth: 1,
+                borderColor: '#F59E0B',
+                borderRadius: 10,
+                paddingVertical: 8,
+                paddingHorizontal: 10,
+                marginBottom: 10,
+              }}
+            >
+              <Text style={{ fontSize: 11, fontWeight: '800', color: '#92400E' }}>
+                TEST READINGS ACTIVE ({gatewayRuntime.testRowCount ?? 0}/{gatewayRuntime.maxTestRows ?? 2000} SQLite FIFO rows · Not physical sensors)
+              </Text>
+            </View>
+          )}
           {/* ================= TAB 1: TRENDS & INTELLILINK SCHEMATIC ================= */}
           {activeScreen === 'trends' && (
             <TrendsHubView
@@ -549,6 +609,8 @@ export const AutogrowMobileApp: React.FC = () => {
               selectedFarmId={trendsFarmId || farms[0]?.id || ''}
               timeframe={trendsTimeframe}
               gateways={gateways}
+              telemetryHistory={telemetryHistory}
+              testGeneratorEnabled={Boolean(gatewayRuntime?.testGeneratorEnabled)}
               onInspectFacility={(farmId, facilityId, controllerId) => {
                 selectFarm(farmId);
                 selectFacility(facilityId);
@@ -667,6 +729,7 @@ export const AutogrowMobileApp: React.FC = () => {
               onDeleteController={deleteController}
               onDiscoverGateways={discoverGatewaysFromCloud}
               cloudEndpointUrl={cloudEndpointUrl}
+              userRole={authSession?.role || 'superadmin'}
             />
           )}
 
@@ -675,6 +738,7 @@ export const AutogrowMobileApp: React.FC = () => {
               farm={selectedFarm}
               facility={selectedFacility}
               gateways={gateways}
+              userRole={authSession?.role || 'superadmin'}
               onLink={(input) => {
                 const res = linkControllerToFacility(input);
                 if (res.ok) replaceCurrentScreen('controller_detail');
@@ -1258,338 +1322,338 @@ export const AutogrowMobileApp: React.FC = () => {
               >
                 {ctrlDetailTab === 'controls' && (
                   <>
-              {/* ==================== CONTROLLER & DOSING CONTROLS ==================== */}
-              <View>
-                <View style={styles.rowBetweenCenter}>
-                  <Text style={[styles.sectionHeading, { flex: 1, minWidth: 160 }]}>Controller & Dosing Controls</Text>
-                  <Text style={styles.monoSmall}>{selectedController.doseCountHour} DC/h</Text>
-                </View>
-                <Text style={styles.mutedSmall}>
-                  Auto = feeds itself safely · Off = locks all pumps
-                </Text>
-              </View>
+                    {/* ==================== CONTROLLER & DOSING CONTROLS ==================== */}
+                    <View>
+                      <View style={styles.rowBetweenCenter}>
+                        <Text style={[styles.sectionHeading, { flex: 1, minWidth: 160 }]}>Controller & Dosing Controls</Text>
+                        <Text style={styles.monoSmall}>{selectedController.doseCountHour} DC/h</Text>
+                      </View>
+                      <Text style={styles.mutedSmall}>
+                        Auto = feeds itself safely · Off = locks all pumps
+                      </Text>
+                    </View>
 
-              {isControllerThresholdLocked && (
-                <View
-                  style={{
-                    backgroundColor: '#FEF3C7',
-                    borderWidth: 1,
-                    borderColor: '#F59E0B',
-                    borderRadius: 10,
-                    padding: 10,
-                  }}
-                >
-                  <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#92400E' }}>
-                    Safety Lockout Active: Sensor readings exceeded High/Low threshold bounds. Dosing is paused to prevent overdose.
-                  </Text>
-                </View>
-              )}
-
-              {pulseFeedback && (
-                <View style={styles.feedbackBanner}>
-                  <Text style={styles.feedbackBannerText}>{pulseFeedback}</Text>
-                </View>
-              )}
-
-              <View style={[styles.whiteCard, styles.rowBetweenCenter]}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Lock size={14} color="#374151" />
-                  <Text style={{ fontSize: 12, fontWeight: '700', color: '#374151' }}>
-                    Dosing Mode:
-                  </Text>
-                </View>
-                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, maxWidth: '100%' }}>
-                  {(['Auto', 'Manual', 'Off'] as const).map((mode) => {
-                    const active = dosingMode === mode;
-                    return (
-                      <TouchableOpacity
-                        key={mode}
-                        style={[
-                          styles.modeChip,
-                          active && {
-                            backgroundColor: mode === 'Off' ? '#DC2626' : '#111827',
-                          },
-                        ]}
-                        onPress={() => setDosingMode(mode)}
-                      >
-                        <Text style={[styles.modeChipText, active && { color: '#FFFFFF' }]}>
-                          {mode}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              </View>
-
-              <View style={styles.whiteCard}>
-                <View style={styles.rowBetweenCenter}>
-                  <View style={{ flex: 1, minWidth: 130 }}>
-                    <Text style={[styles.cardSubTitle, { marginBottom: 1 }]}>
-                      Plant Food Target (EC)
-                    </Text>
-                    <Text style={styles.mutedSmall}>
-                      Day {targetEC.toFixed(1)} · Night {ctrlSettings.nightEcTarget.toFixed(1)} mS
-                    </Text>
-                  </View>
-                  <View style={[styles.stepperRow, { gap: 10 }]}>
-                    <TouchableOpacity
-                      style={styles.stepCircleBtn}
-                      onPress={() => setTargetEC((prev) => clampTargetEc(prev - 0.1))}
-                    >
-                      <Text style={styles.stepCircleText}>-</Text>
-                    </TouchableOpacity>
-                    <Text style={styles.targetLabel}>
-                      <Text style={{ color: '#15803D', fontWeight: '800' }}>
-                        {targetEC.toFixed(1)}
-                      </Text>{' '}
-                      mS
-                    </Text>
-                    <TouchableOpacity
-                      style={styles.stepCircleBtn}
-                      onPress={() => setTargetEC((prev) => clampTargetEc(prev + 0.1))}
-                    >
-                      <Text style={styles.stepCircleText}>+</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-
-                <View style={[styles.presetRow, { marginTop: 10 }]}>
-                  {stagePresets.map((st) => {
-                    const active = selectedStage === st.label;
-                    return (
-                      <TouchableOpacity
-                        key={st.label}
-                        style={[styles.presetBtn, active && styles.presetBtnActive]}
-                        onPress={() => {
-                          setSelectedStage(st.label);
-                          setTargetEC(clampTargetEc(st.target));
+                    {isControllerThresholdLocked && (
+                      <View
+                        style={{
+                          backgroundColor: '#FEF3C7',
+                          borderWidth: 1,
+                          borderColor: '#F59E0B',
+                          borderRadius: 10,
+                          padding: 10,
                         }}
                       >
-                        <Text style={[styles.presetText, active && styles.presetTextActive]}>
-                          {st.label}
+                        <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#92400E' }}>
+                          Safety Lockout Active: Sensor readings exceeded High/Low threshold bounds. Dosing is paused to prevent overdose.
                         </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              </View>
+                      </View>
+                    )}
 
-              <View style={styles.pumpGrid}>
-                {(
-                  [
-                    { id: 'pump-nutrient-a', name: 'Nutrient A (NPK)' },
-                    { id: 'pump-nutrient-b', name: 'Nutrient B (Micro)' },
-                    { id: 'pump-acid', name: 'pH Down (Acid)' },
-                    { id: 'valve-irrigation-1', name: 'Irrigation Valve' },
-                  ] as const
-                ).map((ch) => {
-                  const st = actuators[ch.id];
-                  const isActive = st?.status === 'ACTIVE' && st.remaining_seconds > 0;
-                  return (
-                    <View key={ch.id} style={[styles.pumpCard, isActive && styles.pumpCardActive]}>
-                      <Text style={styles.pumpIdLabel}>{ch.id.toUpperCase()}</Text>
-                      <Text style={styles.pumpName}>{ch.name}</Text>
-                      <View style={[styles.rowBetweenCenter, { gap: 4 }]}>
-                        <Text style={[styles.pumpState, isActive && { color: '#15803D' }]}>
-                          {isActive ? `RUNNING (${st.remaining_seconds}s)` : 'STANDBY'}
+                    {pulseFeedback && (
+                      <View style={styles.feedbackBanner}>
+                        <Text style={styles.feedbackBannerText}>{pulseFeedback}</Text>
+                      </View>
+                    )}
+
+                    <View style={[styles.whiteCard, styles.rowBetweenCenter]}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                        <Lock size={14} color="#374151" />
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: '#374151' }}>
+                          Dosing Mode:
                         </Text>
-                        <TouchableOpacity
-                          style={[
-                            styles.smallPulseBtn,
-                            (isActive || isInterlockLocked) && { backgroundColor: '#CBD5E1' },
-                          ]}
-                          disabled={isActive}
-                          onPress={() => requestSafePulse(ch.id, ch.name, 8)}
-                        >
-                          <Text style={styles.smallPulseBtnText}>Pulse 8s</Text>
-                        </TouchableOpacity>
+                      </View>
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, maxWidth: '100%' }}>
+                        {(['Auto', 'Manual', 'Off'] as const).map((mode) => {
+                          const active = dosingMode === mode;
+                          return (
+                            <TouchableOpacity
+                              key={mode}
+                              style={[
+                                styles.modeChip,
+                                active && {
+                                  backgroundColor: mode === 'Off' ? '#DC2626' : '#111827',
+                                },
+                              ]}
+                              onPress={() => setDosingMode(mode)}
+                            >
+                              <Text style={[styles.modeChipText, active && { color: '#FFFFFF' }]}>
+                                {mode}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
                       </View>
                     </View>
-                  );
-                })}
-              </View>
 
-              <TouchableOpacity
-                style={[styles.primaryDarkBtn, isInterlockLocked && { backgroundColor: '#9CA3AF' }]}
-                onPress={() => requestSafePulse('pump-acid', 'Nutrient Skid Calibration', 10)}
-                activeOpacity={0.85}
-              >
-                <Droplet size={15} color="#76b82a" />
-                <Text style={styles.primaryDarkBtnText}>Pulse Dose 10s (Confirm Required)</Text>
-              </TouchableOpacity>
+                    <View style={styles.whiteCard}>
+                      <View style={styles.rowBetweenCenter}>
+                        <View style={{ flex: 1, minWidth: 130 }}>
+                          <Text style={[styles.cardSubTitle, { marginBottom: 1 }]}>
+                            Plant Food Target (EC)
+                          </Text>
+                          <Text style={styles.mutedSmall}>
+                            Day {targetEC.toFixed(1)} · Night {ctrlSettings.nightEcTarget.toFixed(1)} mS
+                          </Text>
+                        </View>
+                        <View style={[styles.stepperRow, { gap: 10 }]}>
+                          <TouchableOpacity
+                            style={styles.stepCircleBtn}
+                            onPress={() => setTargetEC((prev) => clampTargetEc(prev - 0.1))}
+                          >
+                            <Text style={styles.stepCircleText}>-</Text>
+                          </TouchableOpacity>
+                          <Text style={styles.targetLabel}>
+                            <Text style={{ color: '#15803D', fontWeight: '800' }}>
+                              {targetEC.toFixed(1)}
+                            </Text>{' '}
+                            mS
+                          </Text>
+                          <TouchableOpacity
+                            style={styles.stepCircleBtn}
+                            onPress={() => setTargetEC((prev) => clampTargetEc(prev + 0.1))}
+                          >
+                            <Text style={styles.stepCircleText}>+</Text>
+                          </TouchableOpacity>
+                        </View>
+                      </View>
 
-              <Text style={{ textAlign: 'center', fontSize: 11, color: '#6B7280' }}>
-                Last command: {lastDoseMsg}
-              </Text>
+                      <View style={[styles.presetRow, { marginTop: 10 }]}>
+                        {stagePresets.map((st) => {
+                          const active = selectedStage === st.label;
+                          return (
+                            <TouchableOpacity
+                              key={st.label}
+                              style={[styles.presetBtn, active && styles.presetBtnActive]}
+                              onPress={() => {
+                                setSelectedStage(st.label);
+                                setTargetEC(clampTargetEc(st.target));
+                              }}
+                            >
+                              <Text style={[styles.presetText, active && styles.presetTextActive]}>
+                                {st.label}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    </View>
+
+                    <View style={styles.pumpGrid}>
+                      {(
+                        [
+                          { id: 'pump-nutrient-a', name: 'Nutrient A (NPK)' },
+                          { id: 'pump-nutrient-b', name: 'Nutrient B (Micro)' },
+                          { id: 'pump-acid', name: 'pH Down (Acid)' },
+                          { id: 'valve-irrigation-1', name: 'Irrigation Valve' },
+                        ] as const
+                      ).map((ch) => {
+                        const st = actuators[ch.id];
+                        const isActive = st?.status === 'ACTIVE' && st.remaining_seconds > 0;
+                        return (
+                          <View key={ch.id} style={[styles.pumpCard, isActive && styles.pumpCardActive]}>
+                            <Text style={styles.pumpIdLabel}>{ch.id.toUpperCase()}</Text>
+                            <Text style={styles.pumpName}>{ch.name}</Text>
+                            <View style={[styles.rowBetweenCenter, { gap: 4 }]}>
+                              <Text style={[styles.pumpState, isActive && { color: '#15803D' }]}>
+                                {isActive ? `RUNNING (${st.remaining_seconds}s)` : 'STANDBY'}
+                              </Text>
+                              <TouchableOpacity
+                                style={[
+                                  styles.smallPulseBtn,
+                                  (isActive || isInterlockLocked) && { backgroundColor: '#CBD5E1' },
+                                ]}
+                                disabled={isActive}
+                                onPress={() => requestSafePulse(ch.id, ch.name, 8)}
+                              >
+                                <Text style={styles.smallPulseBtnText}>Pulse 8s</Text>
+                              </TouchableOpacity>
+                            </View>
+                          </View>
+                        );
+                      })}
+                    </View>
+
+                    <TouchableOpacity
+                      style={[styles.primaryDarkBtn, isInterlockLocked && { backgroundColor: '#9CA3AF' }]}
+                      onPress={() => requestSafePulse('pump-acid', 'Nutrient Skid Calibration', 10)}
+                      activeOpacity={0.85}
+                    >
+                      <Droplet size={15} color="#76b82a" />
+                      <Text style={styles.primaryDarkBtnText}>Pulse Dose 10s (Confirm Required)</Text>
+                    </TouchableOpacity>
+
+                    <Text style={{ textAlign: 'center', fontSize: 11, color: '#6B7280' }}>
+                      Last command: {lastDoseMsg}
+                    </Text>
                   </>
                 )}
 
                 {ctrlDetailTab === 'sensors' && (
                   <>
-              {/* ==================== LIVE SENSOR READINGS FROM INTELLILINK ==================== */}
-              <View>
-                <Text style={styles.sectionHeading}>
-                  Sensor Readings ({isWaitingForUsb ? '0 USB' : selectedController.sensors.length})
-                </Text>
-                <Text style={styles.mutedSmall}>
-                  {isWaitingForUsb
-                    ? `Pi ${gatewayRuntime?.gatewayId} Online · 0 USB probes attached (Plug in controller)`
-                    : `Live telemetry read via ${selectedController.intelliLinkId}`}
-                </Text>
-              </View>
-
-              {isWaitingForUsb && (
-                <View style={{ backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#F59E0B', borderRadius: 10, padding: 10 }}>
-                  <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#92400E' }}>
-                    Pi Gateway Connected (CPU {gatewayRuntime?.cpuTempC ?? '--'}°C · SCADA {gatewayRuntime?.scadaClients ?? 0}) — Waiting for IntelliDose / IntelliClimate USB cable.
-                  </Text>
-                </View>
-              )}
-
-              <View style={styles.whiteCardCenter}>
-                <Text style={styles.cardUpperLabel}>PLANT FOOD STRENGTH (EC)</Text>
-                <EcGaugeSvg ec={isWaitingForUsb ? 0 : metrics.ec} target={targetEC} lowLimit={1.4} highLimit={2.4} />
-                {(() => {
-                  if (isWaitingForUsb) {
-                    return (
-                      <Text style={[styles.metricOkText, { color: '#B45309' }]}>
-                        -- mS/cm (Waiting for USB EC Probe)
+                    {/* ==================== LIVE SENSOR READINGS FROM INTELLILINK ==================== */}
+                    <View>
+                      <Text style={styles.sectionHeading}>
+                        Sensor Readings ({isWaitingForUsb ? '0 USB' : selectedController.sensors.length})
                       </Text>
-                    );
-                  }
-                  const v = getPlainMetricVerdict('ec', metrics.ec, {
-                    low: ctrlSettings.ecLowLimit,
-                    high: ctrlSettings.ecHighLimit,
-                  });
-                  return (
-                    <Text style={[styles.metricOkText, v.isWarning && { color: '#D97706' }]}>
-                      {v.verdict}
-                    </Text>
-                  );
-                })()}
-              </View>
-
-              <View style={styles.grid2}>
-                <View style={styles.metricTile}>
-                  <View style={styles.metricIconRow}>
-                    <Droplet size={13} color="#0284C7" />
-                    <Text style={styles.metricTileLabel}>Water Balance (pH)</Text>
-                  </View>
-                  <Text style={styles.metricTileVal}>{isWaitingForUsb ? '--' : metrics.ph.toFixed(2)}</Text>
-                  {(() => {
-                    if (isWaitingForUsb) {
-                      return <Text style={[styles.metricOkText, { color: '#B45309' }]}>No USB pH Probe</Text>;
-                    }
-                    const v = getPlainMetricVerdict('ph', metrics.ph, {
-                      low: ctrlSettings.phLowLimit,
-                      high: ctrlSettings.phHighLimit,
-                    });
-                    return (
-                      <Text style={[styles.metricOkText, v.isWarning && { color: '#D97706' }]}>
-                        {v.verdict}
+                      <Text style={styles.mutedSmall}>
+                        {isWaitingForUsb
+                          ? `Pi ${gatewayRuntime?.gatewayId} Online · 0 USB probes attached (Plug in controller)`
+                          : `Live telemetry read via ${selectedController.intelliLinkId}`}
                       </Text>
-                    );
-                  })()}
-                </View>
-                <View style={styles.metricTile}>
-                  <View style={styles.metricIconRow}>
-                    <Thermometer size={13} color="#D97706" />
-                    <Text style={styles.metricTileLabel}>Water Temp</Text>
-                  </View>
-                  <Text style={styles.metricTileVal}>{isWaitingForUsb ? '--' : `${metrics.temp_water.toFixed(1)}°C`}</Text>
-                  {(() => {
-                    if (isWaitingForUsb) {
-                      return <Text style={[styles.metricOkText, { color: '#B45309' }]}>No Water Sensor</Text>;
-                    }
-                    const v = getPlainMetricVerdict('temp', metrics.temp_water);
-                    return (
-                      <Text style={[styles.metricOkText, v.isWarning && { color: '#D97706' }]}>
-                        {v.verdict}
-                      </Text>
-                    );
-                  })()}
-                </View>
-              </View>
+                    </View>
 
-              <View style={styles.kpiRow3}>
-                <View style={styles.kpiCard}>
-                  <Text style={styles.climateMicroLabel}>AIR TEMP</Text>
-                  <Text style={styles.climateVal}>{isWaitingForUsb ? '--' : `${metrics.temp_air.toFixed(1)}°C`}</Text>
-                </View>
-                <View style={styles.kpiCard}>
-                  <Text style={styles.climateMicroLabel}>LEAF DRINK (VPD)</Text>
-                  <Text style={[styles.climateVal, { color: '#15803D' }]}>
-                    {isWaitingForUsb ? '--' : `${metrics.vpd.toFixed(2)} kPa`}
-                  </Text>
-                </View>
-                <View style={styles.kpiCard}>
-                  <Text style={styles.climateMicroLabel}>AIR CO2</Text>
-                  <Text style={styles.climateVal}>{isWaitingForUsb ? '--' : metrics.co2}</Text>
-                </View>
-              </View>
-
-              <View style={styles.whiteCardCenter}>
-                <Text style={styles.cardUpperLabel}>ROOT WETNESS (VWC)</Text>
-                <Text style={styles.hugeMonoValue}>{isWaitingForUsb ? '--' : `${metrics.vwc.toFixed(1)}%`}</Text>
-                <Text style={styles.metricOkText}>
-                  {isWaitingForUsb ? 'Waiting for USB probe · Optimal: 60% – 68%' : `${getPlainMetricVerdict('vwc', metrics.vwc).verdict} · Optimal: 60% – 68%`}
-                </Text>
-                <View style={styles.progressTrack}>
-                  <View
-                    style={[
-                      styles.progressFill,
-                      { width: `${isWaitingForUsb ? 0 : Math.min(100, metrics.vwc)}%` },
-                    ]}
-                  />
-                </View>
-              </View>
-
-              {selectedController.sensors.map((sensor) => {
-                const isAlert = sensor.status === 'ALERT';
-                const numVal = parseFloat(getLiveSensorDisplayValue(sensor)) || 0;
-                const plainInfo = getPlainMetricVerdict(sensor.type, numVal);
-                return (
-                  <View
-                    key={sensor.id}
-                    style={[styles.listCard, isAlert && { borderColor: '#FCD34D' }]}
-                  >
-                    <View style={styles.rowBetweenCenter}>
-                      <View style={{ flex: 1, minWidth: 120 }}>
-                        <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#111827' }}>
-                          {sensor.name}
+                    {isWaitingForUsb && (
+                      <View style={{ backgroundColor: '#FFFBEB', borderWidth: 1, borderColor: '#F59E0B', borderRadius: 10, padding: 10 }}>
+                        <Text style={{ fontSize: 11.5, fontWeight: '800', color: '#92400E' }}>
+                          Pi Gateway Connected (CPU {gatewayRuntime?.cpuTempC ?? '--'}°C · SCADA {gatewayRuntime?.scadaClients ?? 0}) — Waiting for IntelliDose / IntelliClimate USB cable.
                         </Text>
-                        <Text style={styles.mutedSmall}>{plainInfo.meaning}</Text>
                       </View>
-                      <View style={styles.pinBadge}>
-                        <Text style={styles.pinBadgeText}>{sensor.pin}</Text>
+                    )}
+
+                    <View style={styles.whiteCardCenter}>
+                      <Text style={styles.cardUpperLabel}>PLANT FOOD STRENGTH (EC)</Text>
+                      <EcGaugeSvg ec={isWaitingForUsb ? 0 : metrics.ec} target={targetEC} lowLimit={1.4} highLimit={2.4} />
+                      {(() => {
+                        if (isWaitingForUsb) {
+                          return (
+                            <Text style={[styles.metricOkText, { color: '#B45309' }]}>
+                              -- mS/cm (Waiting for USB EC Probe)
+                            </Text>
+                          );
+                        }
+                        const v = getPlainMetricVerdict('ec', metrics.ec, {
+                          low: ctrlSettings.ecLowLimit,
+                          high: ctrlSettings.ecHighLimit,
+                        });
+                        return (
+                          <Text style={[styles.metricOkText, v.isWarning && { color: '#D97706' }]}>
+                            {v.verdict}
+                          </Text>
+                        );
+                      })()}
+                    </View>
+
+                    <View style={styles.grid2}>
+                      <View style={styles.metricTile}>
+                        <View style={styles.metricIconRow}>
+                          <Droplet size={13} color="#0284C7" />
+                          <Text style={styles.metricTileLabel}>Water Balance (pH)</Text>
+                        </View>
+                        <Text style={styles.metricTileVal}>{isWaitingForUsb ? '--' : metrics.ph.toFixed(2)}</Text>
+                        {(() => {
+                          if (isWaitingForUsb) {
+                            return <Text style={[styles.metricOkText, { color: '#B45309' }]}>No USB pH Probe</Text>;
+                          }
+                          const v = getPlainMetricVerdict('ph', metrics.ph, {
+                            low: ctrlSettings.phLowLimit,
+                            high: ctrlSettings.phHighLimit,
+                          });
+                          return (
+                            <Text style={[styles.metricOkText, v.isWarning && { color: '#D97706' }]}>
+                              {v.verdict}
+                            </Text>
+                          );
+                        })()}
+                      </View>
+                      <View style={styles.metricTile}>
+                        <View style={styles.metricIconRow}>
+                          <Thermometer size={13} color="#D97706" />
+                          <Text style={styles.metricTileLabel}>Water Temp</Text>
+                        </View>
+                        <Text style={styles.metricTileVal}>{isWaitingForUsb ? '--' : `${metrics.temp_water.toFixed(1)}°C`}</Text>
+                        {(() => {
+                          if (isWaitingForUsb) {
+                            return <Text style={[styles.metricOkText, { color: '#B45309' }]}>No Water Sensor</Text>;
+                          }
+                          const v = getPlainMetricVerdict('temp', metrics.temp_water);
+                          return (
+                            <Text style={[styles.metricOkText, v.isWarning && { color: '#D97706' }]}>
+                              {v.verdict}
+                            </Text>
+                          );
+                        })()}
                       </View>
                     </View>
-                    <View style={styles.rowBetweenCenter}>
-                      <Text style={{ fontSize: 18, fontWeight: '900', color: '#15803D' }}>
-                        {getLiveSensorDisplayValue(sensor)}{' '}
-                        <Text style={{ fontSize: 11.5, color: '#6B7280', fontWeight: '700' }}>
-                          {sensor.unit}
+
+                    <View style={styles.kpiRow3}>
+                      <View style={styles.kpiCard}>
+                        <Text style={styles.climateMicroLabel}>AIR TEMP</Text>
+                        <Text style={styles.climateVal}>{isWaitingForUsb ? '--' : `${metrics.temp_air.toFixed(1)}°C`}</Text>
+                      </View>
+                      <View style={styles.kpiCard}>
+                        <Text style={styles.climateMicroLabel}>LEAF DRINK (VPD)</Text>
+                        <Text style={[styles.climateVal, { color: '#15803D' }]}>
+                          {isWaitingForUsb ? '--' : `${metrics.vpd.toFixed(2)} kPa`}
                         </Text>
+                      </View>
+                      <View style={styles.kpiCard}>
+                        <Text style={styles.climateMicroLabel}>AIR CO2</Text>
+                        <Text style={styles.climateVal}>{isWaitingForUsb ? '--' : metrics.co2}</Text>
+                      </View>
+                    </View>
+
+                    <View style={styles.whiteCardCenter}>
+                      <Text style={styles.cardUpperLabel}>ROOT WETNESS (VWC)</Text>
+                      <Text style={styles.hugeMonoValue}>{isWaitingForUsb ? '--' : `${metrics.vwc.toFixed(1)}%`}</Text>
+                      <Text style={styles.metricOkText}>
+                        {isWaitingForUsb ? 'Waiting for USB probe · Optimal: 60% – 68%' : `${getPlainMetricVerdict('vwc', metrics.vwc).verdict} · Optimal: 60% – 68%`}
                       </Text>
-                      <View
-                        style={[
-                          styles.pillBadge,
-                          { backgroundColor: isAlert ? '#FEF3C7' : '#DCFCE7' },
-                        ]}
-                      >
-                        <Text
+                      <View style={styles.progressTrack}>
+                        <View
                           style={[
-                            styles.pillBadgeText,
-                            { color: isAlert ? '#B45309' : '#15803D' },
+                            styles.progressFill,
+                            { width: `${isWaitingForUsb ? 0 : Math.min(100, metrics.vwc)}%` },
                           ]}
-                        >
-                          {sensor.status}
-                        </Text>
+                        />
                       </View>
                     </View>
-                  </View>
-                );
-              })}
+
+                    {selectedController.sensors.map((sensor) => {
+                      const isAlert = sensor.status === 'ALERT';
+                      const numVal = parseFloat(getLiveSensorDisplayValue(sensor)) || 0;
+                      const plainInfo = getPlainMetricVerdict(sensor.type, numVal);
+                      return (
+                        <View
+                          key={sensor.id}
+                          style={[styles.listCard, isAlert && { borderColor: '#FCD34D' }]}
+                        >
+                          <View style={styles.rowBetweenCenter}>
+                            <View style={{ flex: 1, minWidth: 120 }}>
+                              <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#111827' }}>
+                                {sensor.name}
+                              </Text>
+                              <Text style={styles.mutedSmall}>{plainInfo.meaning}</Text>
+                            </View>
+                            <View style={styles.pinBadge}>
+                              <Text style={styles.pinBadgeText}>{sensor.pin}</Text>
+                            </View>
+                          </View>
+                          <View style={styles.rowBetweenCenter}>
+                            <Text style={{ fontSize: 18, fontWeight: '900', color: '#15803D' }}>
+                              {getLiveSensorDisplayValue(sensor)}{' '}
+                              <Text style={{ fontSize: 11.5, color: '#6B7280', fontWeight: '700' }}>
+                                {sensor.unit}
+                              </Text>
+                            </Text>
+                            <View
+                              style={[
+                                styles.pillBadge,
+                                { backgroundColor: isAlert ? '#FEF3C7' : '#DCFCE7' },
+                              ]}
+                            >
+                              <Text
+                                style={[
+                                  styles.pillBadgeText,
+                                  { color: isAlert ? '#B45309' : '#15803D' },
+                                ]}
+                              >
+                                {sensor.status}
+                              </Text>
+                            </View>
+                          </View>
+                        </View>
+                      );
+                    })}
                   </>
                 )}
               </View>
@@ -1632,6 +1696,16 @@ export const AutogrowMobileApp: React.FC = () => {
               onResetCredentials={resetToDemoMode}
               onSendPing={sendGatewayPing}
               onScanUsb={() => rescanGateway(activeGateway?.id || gateways[0]?.id || 'IL-PI-01')}
+              userRole={authSession?.role || 'superadmin'}
+              authEmail={authSession?.email}
+              onSignOut={() => {
+                void saveMobileAuthSession(null);
+                setAuthSession(null);
+              }}
+              onToggleTestTelemetry={toggleTestTelemetry}
+              onScanWifi={scanWifiNetworks}
+              onConfigureWifi={configureWifi}
+              onUpdateLicense={updateLicense}
             />
           )}
         </ScrollView>
@@ -1940,16 +2014,18 @@ export const AutogrowMobileApp: React.FC = () => {
               Facility: {selectedFarm.name} › {selectedFacility.name}
             </Text>
 
-            <TouchableOpacity
-              style={styles.primaryEmeraldBtn}
-              onPress={() => {
-                setShowDeviceLinkMenu(false);
-                setShowGatewayQrModal(true);
-              }}
-            >
-              <Wifi size={15} color="#FFFFFF" />
-              <Text style={styles.primaryDarkBtnText}>Pair New IntelliLink (QR / IP)</Text>
-            </TouchableOpacity>
+            {isSuperAdmin && (
+              <TouchableOpacity
+                style={styles.primaryEmeraldBtn}
+                onPress={() => {
+                  setShowDeviceLinkMenu(false);
+                  setShowGatewayQrModal(true);
+                }}
+              >
+                <Wifi size={15} color="#FFFFFF" />
+                <Text style={styles.primaryDarkBtnText}>Pair New IntelliLink (QR / IP)</Text>
+              </TouchableOpacity>
+            )}
 
             <TouchableOpacity
               style={styles.primaryDarkBtn}
@@ -1962,23 +2038,25 @@ export const AutogrowMobileApp: React.FC = () => {
               <Text style={styles.primaryDarkBtnText}>Link Controller (IntelliDose / Climate)</Text>
             </TouchableOpacity>
 
-            <TouchableOpacity
-              style={[styles.secondaryOutlineBtn, { marginTop: 0 }]}
-              onPress={async () => {
-                setDeviceLinkNotice('Discovering gateways via Cloud Relay...');
-                const res = await discoverGatewaysFromCloud();
-                if (res.ok) {
-                  setDeviceLinkNotice(
-                    `Synced ${res.gateways.length} gateway(s) from Cloud Relay.`
-                  );
-                } else {
-                  setDeviceLinkNotice(res.error || 'Cloud Relay discovery failed.');
-                }
-              }}
-            >
-              <RefreshCw size={14} color="#374151" />
-              <Text style={styles.secondaryOutlineText}>Auto-Discover Gateways (Cloud)</Text>
-            </TouchableOpacity>
+            {isSuperAdmin && (
+              <TouchableOpacity
+                style={[styles.secondaryOutlineBtn, { marginTop: 0 }]}
+                onPress={async () => {
+                  setDeviceLinkNotice('Discovering gateways via Cloud Relay...');
+                  const res = await discoverGatewaysFromCloud();
+                  if (res.ok) {
+                    setDeviceLinkNotice(
+                      `Synced ${res.gateways.length} gateway(s) from Cloud Relay.`
+                    );
+                  } else {
+                    setDeviceLinkNotice(res.error || 'Cloud Relay discovery failed.');
+                  }
+                }}
+              >
+                <RefreshCw size={14} color="#374151" />
+                <Text style={styles.secondaryOutlineText}>Auto-Discover Gateways (Cloud)</Text>
+              </TouchableOpacity>
+            )}
 
             {deviceLinkNotice ? (
               <Text style={styles.successText}>{deviceLinkNotice}</Text>
