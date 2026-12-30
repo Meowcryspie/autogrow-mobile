@@ -8,6 +8,7 @@ import type {
   ConnectionMode,
   ControllerModel,
   ControllerSettings,
+  CropCycleRecord,
   CropRecipe,
   FacilityNode,
   FacilityType,
@@ -40,6 +41,12 @@ import {
 } from '../data/farmsSeed';
 import { calculateHarvestMetrics } from '../utils/qrParser';
 import {
+  canonicalizeCropName,
+  normalizeCropKey,
+  parseCleanCropList,
+  resolveControllerHardwareContext,
+} from '../utils/cropCatalog';
+import {
   clampDurationSeconds,
   generateCommandUuid,
   isAllowedActuator,
@@ -67,6 +74,7 @@ export interface LinkControllerInput {
   facilityId: string;
   label?: string;
   crop?: string;
+  areaSqM?: number;
   model: ControllerModel;
   serial: string;
   intelliLinkId: string;
@@ -83,16 +91,34 @@ export interface AddGatewayInput {
 
 export interface RecordHarvestInput {
   batchCode?: string;
+  cycleId?: string;
   farmId: string;
+  facilityId?: string;
   facilityName: string;
   controllerSerial?: string;
+  climateSerial?: string;
+  sharedClimateWith?: string;
+  sharedDosingWith?: string;
   crop: string;
+  startedAt?: string;
   totalKg: number;
   areaSqM: number;
   cycleDays: number;
   gradeAKg?: number;
   gradeAPercent?: number;
   avgBrix?: number;
+  targetEc?: number;
+  targetPh?: number;
+  avgEc?: number;
+  avgPh?: number;
+  avgVpd?: number;
+  avgVwc?: number;
+  avgTempAir?: number;
+  inTargetPct?: number;
+  doseACount?: number;
+  doseBCount?: number;
+  doseAcidCount?: number;
+  totalDoses?: number;
   envSummary?: string;
   notes?: string;
 }
@@ -143,6 +169,57 @@ export function useMobileTelemetry() {
   const [farms, setFarms] = useState<FarmEstate[]>(INITIAL_FARMS_DATA);
   const [gateways, setGateways] = useState<IntelliLinkGateway[]>(INTELLILINK_GATEWAYS);
   const [yieldBatches, setYieldBatches] = useState<YieldBatchRecord[]>(YIELD_BATCHES);
+  const [cropCycles, setCropCycles] = useState<CropCycleRecord[]>(() => {
+    const out: CropCycleRecord[] = [];
+    for (const farm of INITIAL_FARMS_DATA) {
+      for (const fac of farm.facilities) {
+        if (!isGrowFacilityType(fac.type)) continue;
+        const climateCtrl = fac.controllers.find((c) => c.model === 'IntelliClimate Pro');
+        for (const ctrl of fac.controllers) {
+          if (ctrl.model === 'IntelliClimate Pro') continue;
+          const crops = ctrl.crops && ctrl.crops.length > 0 ? ctrl.crops : ctrl.crop ? [ctrl.crop] : [];
+          for (const cropName of crops) {
+            const area = ctrl.areaSqM || fac.areaSqM || 200;
+            const daysAgo = cropName.toLowerCase().includes('lettuce') ? 16 : cropName.toLowerCase().includes('pepper') ? 24 : 38;
+            const startIso = new Date(Date.now() - daysAgo * 86400000).toISOString().split('T')[0];
+            const totalD = Math.max(40, Math.round(ctrl.doseCountTotal * 0.36));
+            out.push({
+              cycle_id: `cyc-${ctrl.serial}-${normalizeCropKey(cropName)}`,
+              farm_id: farm.id,
+              facility_id: fac.id,
+              facility_name: fac.name,
+              controller_serial: ctrl.serial,
+              climate_serial: climateCtrl?.serial || (farm.id === 'farm-cameron-01' && fac.zone === 'Zone 01 · North Ridge' ? 'IC-2201-NZ' : ''),
+              shared_with: crops.filter((x) => x !== cropName).join(', '),
+              crop_key: normalizeCropKey(cropName),
+              crop_name: cropName,
+              area_sqm: area,
+              target_ec: fac.metrics.targetEc || 2.2,
+              target_ph: fac.metrics.targetPh || 5.8,
+              started_at: startIso,
+              status: 'ACTIVE',
+              summary: {
+                days_elapsed: daysAgo + 1,
+                avg_ec: fac.metrics.ec,
+                avg_ph: fac.metrics.ph,
+                avg_vpd: fac.metrics.vpd,
+                avg_vwc: fac.metrics.vwc,
+                avg_temp_air: 24.1,
+                in_target_pct: 94.8,
+                dose_a_count: Math.round(totalD * 0.45),
+                dose_b_count: Math.round(totalD * 0.45),
+                dose_acid_count: Math.round(totalD * 0.1),
+                total_doses: totalD,
+                target_ec: fac.metrics.targetEc || 2.2,
+                target_ph: fac.metrics.targetPh || 5.8,
+              },
+            });
+          }
+        }
+      }
+    }
+    return out;
+  });
   const [siteTasks, setSiteTasks] = useState<SiteTask[]>(INITIAL_SITE_TASKS);
   const [gatewayLogs, setGatewayLogs] = useState<GatewayLogEntry[]>(INITIAL_GATEWAY_LOGS);
   const [historicalAlarms, setHistoricalAlarms] = useState<HistoricalAlarmRecord[]>(
@@ -515,15 +592,54 @@ export function useMobileTelemetry() {
   );
 
   // ==================== FACILITY CRUD & RENAME ====================
-  const parseCropList = (raw?: string): string[] =>
-    Array.from(
-      new Set(
-        (raw || '')
-          .split(',')
-          .map((s) => s.trim())
-          .filter(Boolean)
-      )
-    );
+  const knownFarmCrops = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          farms.flatMap((f) => [
+            ...f.facilities
+              .filter((fac) => isGrowFacilityType(fac.type))
+              .flatMap((fac) => [
+                fac.crop,
+                ...(fac.crops || []),
+                ...fac.controllers.flatMap((c) => [c.crop, ...(c.crops || [])]),
+              ]),
+            ...yieldBatches.filter((b) => b.farmId === f.id).map((b) => b.crop),
+          ].filter((x): x is string => Boolean(x && x.trim())))
+        )
+      ),
+    [farms, yieldBatches]
+  );
+
+  const parseCropList = useCallback(
+    (raw?: string): string[] => parseCleanCropList(raw, knownFarmCrops),
+    [knownFarmCrops]
+  );
+
+  const postGatewayJson = useCallback(
+    async (
+      path: string,
+      payload: Record<string, unknown>
+    ): Promise<{ ok: boolean; json?: any }> => {
+      if (!validatedHttpRef.current) return { ok: false };
+      try {
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (bearerRef.current) headers.Authorization = `Bearer ${bearerRef.current}`;
+        const gwId = gateways.find((g) => g.farmId === selectedFarmId)?.id;
+        const gwQ = routeMode === 'CLOUD_RELAY' && gwId ? `?gatewayId=${encodeURIComponent(gwId)}` : '';
+        const res = await fetch(`${validatedHttpRef.current}${path}${gwQ}`, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(payload),
+        });
+        const json = await res.json().catch(() => null);
+        return { ok: res.ok, json };
+      } catch {
+        return { ok: false };
+      }
+    },
+    [gateways, selectedFarmId, routeMode]
+  );
 
   const addFacility = useCallback(
     (
@@ -723,6 +839,7 @@ export function useMobileTelemetry() {
                         ctrlCrops.length > 0
                           ? ctrlCrops
                           : c.crops || assignedList,
+                      areaSqM: input.areaSqM && input.areaSqM > 0 ? input.areaSqM : c.areaSqM || fac.areaSqM || 200,
                       model: input.model,
                       intelliLinkId: input.intelliLinkId,
                       usbPort: input.usbPort,
@@ -751,6 +868,7 @@ export function useMobileTelemetry() {
                 label: input.label?.trim() || input.model,
                 crop: assignedList[0] || 'General Utility',
                 crops: assignedList,
+                areaSqM: input.areaSqM && input.areaSqM > 0 ? input.areaSqM : fac.areaSqM || 200,
                 model: input.model,
                 serial: cleanSerial,
                 intelliLinkId: input.intelliLinkId,
@@ -799,9 +917,61 @@ export function useMobileTelemetry() {
       setSelectedFarmId(input.farmId);
       setSelectedFacilityId(input.facilityId);
       setSelectedControllerId(newId);
+
+      if (isGrowFacilityType(targetFac.type) && ctrlCrops.length > 0) {
+        const hwCtx = resolveControllerHardwareContext(
+          targetFarm,
+          targetFac,
+          { id: newId, model: input.model, serial: cleanSerial } as AttachedController
+        );
+        const areaVal = input.areaSqM && input.areaSqM > 0 ? input.areaSqM : targetFac.areaSqM || 200;
+        const todayIso = new Date().toISOString().split('T')[0];
+        const nextCycles: CropCycleRecord[] = ctrlCrops.map((cName) => ({
+          cycle_id: `cyc-${cleanSerial}-${normalizeCropKey(cName)}`,
+          farm_id: targetFarm.id,
+          facility_id: targetFac.id,
+          facility_name: targetFac.name,
+          controller_serial: cleanSerial,
+          climate_serial: hwCtx.climateCtrl?.serial || '',
+          shared_with: ctrlCrops.filter((x) => x !== cName).join(', '),
+          crop_key: normalizeCropKey(cName),
+          crop_name: cName,
+          area_sqm: areaVal,
+          target_ec: targetFac.metrics.targetEc || 2.2,
+          target_ph: targetFac.metrics.targetPh || 5.8,
+          started_at: todayIso,
+          status: 'ACTIVE',
+          summary: {
+            days_elapsed: 1,
+            avg_ec: targetFac.metrics.ec,
+            avg_ph: targetFac.metrics.ph,
+            avg_vpd: targetFac.metrics.vpd,
+            avg_vwc: targetFac.metrics.vwc,
+            avg_temp_air: 24.0,
+            in_target_pct: 95.0,
+            dose_a_count: 0,
+            dose_b_count: 0,
+            dose_acid_count: 0,
+            total_doses: 0,
+            target_ec: targetFac.metrics.targetEc || 2.2,
+            target_ph: targetFac.metrics.targetPh || 5.8,
+          },
+        }));
+        setCropCycles((prev) => {
+          const filtered = prev.filter(
+            (c) => !nextCycles.some((nc) => nc.controller_serial === c.controller_serial && nc.crop_key === c.crop_key)
+          );
+          return [...nextCycles, ...filtered];
+        });
+        if (connectionMode !== 'DEMO_SAFE' && validatedHttpRef.current) {
+          for (const cy of nextCycles) {
+            void postGatewayJson('/api/cycles', cy as unknown as Record<string, unknown>);
+          }
+        }
+      }
       return { ok: true, controllerId: newId };
     },
-    [farms, connectionMode]
+    [farms, connectionMode, parseCropList, postGatewayJson]
   );
 
   const renameController = useCallback(
@@ -809,15 +979,15 @@ export function useMobileTelemetry() {
       farmId: string,
       facilityId: string,
       controllerId: string,
-      updates: { label?: string; crop?: string; usbPort?: string; intelliLinkId?: string }
-    ): { ok: true } | { ok: false; error: string } => {
+      updates: { label?: string; crop?: string; areaSqM?: number; usbPort?: string; intelliLinkId?: string }
+    ): { ok: true; canonicalCrops?: string[] } | { ok: false; error: string } => {
       const cleanLabel = updates.label?.trim();
       if (updates.label !== undefined && (!cleanLabel || cleanLabel.length < 2)) {
         return { ok: false, error: 'Controller name must be at least 2 characters.' };
       }
-      const targetFac = farms
-        .find((f) => f.id === farmId)
-        ?.facilities.find((fc) => fc.id === facilityId);
+      const targetFarm = farms.find((f) => f.id === farmId);
+      const targetFac = targetFarm?.facilities.find((fc) => fc.id === facilityId);
+      const targetCtrl = targetFac?.controllers.find((c) => c.id === controllerId);
       const ctrlCrops = parseCropList(updates.crop);
       if (updates.crop !== undefined && targetFac && isGrowFacilityType(targetFac.type) && ctrlCrops.length === 0) {
         return { ok: false, error: 'Enter at least one crop name for this controller.' };
@@ -844,6 +1014,10 @@ export function useMobileTelemetry() {
                         updates.crop !== undefined && ctrlCrops.length > 0
                           ? ctrlCrops
                           : c.crops,
+                      areaSqM:
+                        updates.areaSqM && updates.areaSqM > 0
+                          ? updates.areaSqM
+                          : c.areaSqM,
                       usbPort: updates.usbPort || c.usbPort,
                       intelliLinkId: updates.intelliLinkId || c.intelliLinkId,
                     }
@@ -867,9 +1041,55 @@ export function useMobileTelemetry() {
             }
         )
       );
-      return { ok: true };
+
+      if (targetFarm && targetFac && targetCtrl && updates.crop !== undefined && isGrowFacilityType(targetFac.type)) {
+        const hwCtx = resolveControllerHardwareContext(targetFarm, targetFac, targetCtrl);
+        const areaVal = updates.areaSqM && updates.areaSqM > 0 ? updates.areaSqM : targetCtrl.areaSqM || targetFac.areaSqM || 200;
+        const todayIso = new Date().toISOString().split('T')[0];
+        const nextCycles: CropCycleRecord[] = ctrlCrops.map((cName) => ({
+          cycle_id: `cyc-${targetCtrl.serial}-${normalizeCropKey(cName)}`,
+          farm_id: targetFarm.id,
+          facility_id: targetFac.id,
+          facility_name: targetFac.name,
+          controller_serial: targetCtrl.serial,
+          climate_serial: hwCtx.climateCtrl?.serial || '',
+          shared_with: ctrlCrops.filter((x) => x !== cName).join(', '),
+          crop_key: normalizeCropKey(cName),
+          crop_name: cName,
+          area_sqm: areaVal,
+          target_ec: targetFac.metrics.targetEc || 2.2,
+          target_ph: targetFac.metrics.targetPh || 5.8,
+          started_at: todayIso,
+          status: 'ACTIVE',
+          summary: {
+            days_elapsed: 1,
+            avg_ec: targetFac.metrics.ec,
+            avg_ph: targetFac.metrics.ph,
+            avg_vpd: targetFac.metrics.vpd,
+            avg_vwc: targetFac.metrics.vwc,
+            avg_temp_air: 24.0,
+            in_target_pct: 95.0,
+            dose_a_count: 0,
+            dose_b_count: 0,
+            dose_acid_count: 0,
+            total_doses: 0,
+            target_ec: targetFac.metrics.targetEc || 2.2,
+            target_ph: targetFac.metrics.targetPh || 5.8,
+          },
+        }));
+        setCropCycles((prev) => {
+          const kept = prev.filter((c) => c.controller_serial !== targetCtrl.serial);
+          return [...nextCycles, ...kept];
+        });
+        if (connectionMode !== 'DEMO_SAFE' && validatedHttpRef.current) {
+          for (const cy of nextCycles) {
+            void postGatewayJson('/api/cycles', cy as unknown as Record<string, unknown>);
+          }
+        }
+      }
+      return { ok: true, canonicalCrops: ctrlCrops };
     },
-    [farms]
+    [farms, connectionMode, parseCropList, postGatewayJson]
   );
 
   const deleteController = useCallback(
@@ -940,7 +1160,7 @@ export function useMobileTelemetry() {
       facilityId: string,
       rawCrop: string
     ): { ok: true; crops: string[] } | { ok: false; error: string } => {
-      const clean = rawCrop.trim();
+      const { cropName: clean } = canonicalizeCropName(rawCrop, knownFarmCrops);
       if (clean.length < 2) {
         return { ok: false, error: 'Enter a crop name (at least 2 characters).' };
       }
@@ -1287,6 +1507,7 @@ export function useMobileTelemetry() {
       if (input.totalKg <= 0 || input.areaSqM <= 0) {
         return { ok: false, error: 'Harvest weight (kg) and area (m²) must be greater than 0.' };
       }
+      const { cropName: cleanCrop, cropKey } = canonicalizeCropName(input.crop, knownFarmCrops);
       const calc = calculateHarvestMetrics({
         totalKg: input.totalKg,
         areaSqM: input.areaSqM,
@@ -1295,29 +1516,94 @@ export function useMobileTelemetry() {
         gradeAPercent: input.gradeAPercent,
       });
       const idSuffix = Date.now().toString().slice(-4);
+      const da = input.doseACount ?? 0;
+      const dbCount = input.doseBCount ?? 0;
+      const dacid = input.doseAcidCount ?? 0;
+      const totalDoses = input.totalDoses ?? da + dbCount + dacid;
+      const dosesPerKg = calc.totalKg > 0 ? Number((totalDoses / calc.totalKg).toFixed(2)) : 0;
+
       const record: YieldBatchRecord = {
         id: `batch-${idSuffix}`,
         batchCode:
           input.batchCode?.trim().toUpperCase() ||
-          `2026-B${yieldBatches.length + 1}-${input.crop.trim().slice(0, 3).toUpperCase()}`,
+          `2026-B${String(yieldBatches.length + 1).padStart(2, '0')}-${cleanCrop.slice(0, 3).toUpperCase()}`,
+        cycleId: input.cycleId,
         farmId: input.farmId,
+        facilityId: input.facilityId,
         facilityName: input.facilityName.trim(),
         controllerSerial: input.controllerSerial?.trim() || undefined,
-        crop: input.crop.trim(),
+        climateSerial: input.climateSerial?.trim() || undefined,
+        sharedClimateWith: input.sharedClimateWith?.trim() || undefined,
+        sharedDosingWith: input.sharedDosingWith?.trim() || undefined,
+        cropKey,
+        crop: cleanCrop,
+        startedAt: input.startedAt,
         harvestDate: new Date().toISOString().split('T')[0],
         totalKg: calc.totalKg,
+        gradeAKg: input.gradeAKg,
         areaSqM: calc.areaSqM,
         cycleDays: calc.cycleDays,
         yieldDensity: calc.yieldDensity,
+        dailyRateKg: calc.dailyRateKg,
         gradeAPercent: calc.gradeAPercent,
         avgBrix: Number((input.avgBrix || 7.5).toFixed(1)),
+        targetEc: input.targetEc,
+        targetPh: input.targetPh,
+        avgEc: input.avgEc,
+        avgPh: input.avgPh,
+        avgVpd: input.avgVpd,
+        avgVwc: input.avgVwc,
+        avgTempAir: input.avgTempAir,
+        inTargetPct: input.inTargetPct,
+        doseACount: da,
+        doseBCount: dbCount,
+        doseAcidCount: dacid,
+        totalDoses,
+        dosesPerKg,
         envSummary: input.envSummary?.trim() || undefined,
-        notes: input.notes?.trim() || 'Recorded via Autogrow Mobile Yield Calculator.',
+        notes: input.notes?.trim() || 'Recorded via Autogrow Cycle Yield Calculator.',
       };
       setYieldBatches((prev) => [record, ...prev]);
+
+      if (connectionMode !== 'DEMO_SAFE' && validatedHttpRef.current) {
+        void postGatewayJson('/api/yield/batches', {
+          id: record.id,
+          batch_code: record.batchCode,
+          cycle_id: record.cycleId,
+          farm_id: record.farmId,
+          facility_id: record.facilityId,
+          facility_name: record.facilityName,
+          controller_serial: record.controllerSerial,
+          climate_serial: record.climateSerial,
+          shared_climate_with: record.sharedClimateWith,
+          shared_dosing_with: record.sharedDosingWith,
+          crop_name: record.crop,
+          started_at: record.startedAt,
+          harvest_date: record.harvestDate,
+          cycle_days: record.cycleDays,
+          area_sqm: record.areaSqM,
+          total_kg: record.totalKg,
+          grade_a_kg: record.gradeAKg,
+          grade_a_percent: record.gradeAPercent,
+          avg_brix: record.avgBrix,
+          target_ec: record.targetEc,
+          target_ph: record.targetPh,
+          avg_ec: record.avgEc,
+          avg_ph: record.avgPh,
+          avg_vpd: record.avgVpd,
+          avg_vwc: record.avgVwc,
+          avg_temp_air: record.avgTempAir,
+          in_target_pct: record.inTargetPct,
+          dose_a_count: record.doseACount,
+          dose_b_count: record.doseBCount,
+          dose_acid_count: record.doseAcidCount,
+          total_doses: record.totalDoses,
+          notes: record.notes,
+        });
+      }
       return { ok: true };
     },
-    [yieldBatches.length]
+    [yieldBatches.length, knownFarmCrops, connectionMode, postGatewayJson]
   );
 
   const updateYieldBatch = useCallback(
@@ -1568,6 +1854,17 @@ export function useMobileTelemetry() {
               setTelemetryHistory(json.series);
             })
             .catch(() => undefined);
+          fetch(`${activeCheck.httpBaseUrl}/api/cycles${gwQ ? `?gatewayId=${encodeURIComponent(verifiedGatewayId || '')}` : ''}`)
+            .then((r) => (r.ok ? r.json() : null))
+            .then((json) => {
+              if (connectGenRef.current !== myGen || !Array.isArray(json?.cycles)) return;
+              setCropCycles((prev) => {
+                const incoming = json.cycles as CropCycleRecord[];
+                const kept = prev.filter((p) => !incoming.some((ic) => ic.cycle_id === p.cycle_id));
+                return [...incoming, ...kept];
+              });
+            })
+            .catch(() => undefined);
         };
         ws.onmessage = (event) => {
           if (connectGenRef.current !== myGen) return;
@@ -1645,6 +1942,28 @@ export function useMobileTelemetry() {
               });
               const reason = String(data.reason || '');
               const nowMs = Date.now();
+              if (
+                reason === 'CYCLE_UPDATED' ||
+                reason === 'YIELD_BATCH_RECORDED' ||
+                reason.startsWith('TEST_TELEMETRY') ||
+                reason === 'COMMAND_EXECUTED'
+              ) {
+                const gwQ =
+                  chosenRoute === 'CLOUD_RELAY' && verifiedGatewayId
+                    ? `?gatewayId=${encodeURIComponent(verifiedGatewayId)}`
+                    : '';
+                fetch(`${activeCheck.httpBaseUrl}/api/cycles${gwQ}`)
+                  .then((r) => (r.ok ? r.json() : null))
+                  .then((json) => {
+                    if (connectGenRef.current !== myGen || !Array.isArray(json?.cycles)) return;
+                    setCropCycles((prev) => {
+                      const incoming = json.cycles as CropCycleRecord[];
+                      const kept = prev.filter((p) => !incoming.some((ic) => ic.cycle_id === p.cycle_id));
+                      return [...incoming, ...kept];
+                    });
+                  })
+                  .catch(() => undefined);
+              }
               if (
                 reason.startsWith('TEST_TELEMETRY') ||
                 reason === 'TEST_DATA_CLEARED' ||
@@ -2051,8 +2370,32 @@ export function useMobileTelemetry() {
           };
         })
       );
+      if (connectionMode !== 'DEMO_SAFE' && validatedHttpRef.current) {
+        void postGatewayJson('/api/yield/apply-recipe', {
+          crop_name: recipe.crop,
+          target_ec: recipe.targetEc,
+          target_ph: recipe.targetPh,
+          target_vpd: recipe.targetVpd,
+        });
+      }
     },
-    []
+    [connectionMode, postGatewayJson]
+  );
+
+  const applyWinningBatchRecipe = useCallback(
+    (farmId: string, facilityId: string, batch: YieldBatchRecord) => {
+      applyRecipeToFacility(farmId, facilityId, {
+        id: `win-${batch.id}`,
+        crop: batch.crop,
+        stage: 'Peak',
+        targetEc: batch.targetEc ?? batch.avgEc ?? 2.4,
+        targetPh: batch.targetPh ?? batch.avgPh ?? 5.8,
+        targetVpd: batch.avgVpd ?? 1.15,
+        historicalDensity: batch.yieldDensity,
+        note: `Winning recipe from ${batch.batchCode}`,
+      });
+    },
+    [applyRecipeToFacility]
   );
 
   const refreshTelemetryHistory = useCallback(async () => {
@@ -2178,6 +2521,8 @@ export function useMobileTelemetry() {
     farms,
     gateways,
     yieldBatches,
+    cropCycles,
+    knownFarmCrops,
     siteTasks,
     gatewayLogs,
     historicalAlarms,
@@ -2220,6 +2565,7 @@ export function useMobileTelemetry() {
     addSiteTask,
     rescanGateway,
     applyRecipeToFacility,
+    applyWinningBatchRecipe,
     updateOperatorProfile,
     metrics,
     telemetryHistory,

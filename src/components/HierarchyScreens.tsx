@@ -21,6 +21,7 @@ import { isGrowFacilityType } from '../types/telemetry';
 import type {
   ConnectionMode,
   ControllerModel,
+  CropCycleRecord,
   FacilityNode,
   FacilityType,
   FarmEstate,
@@ -41,6 +42,12 @@ import {
   FACILITY_TYPE_LABELS,
 } from '../data/farmsSeed';
 import { buildGatewayQrPayload, parseControllerQrPayload, parseGatewayQrPayload } from '../utils/qrParser';
+import {
+  getControllerCropList,
+  normalizeCropKey,
+  resolveControllerHardwareContext,
+  STANDARD_CROP_OPTIONS,
+} from '../utils/cropCatalog';
 import { QrScannerModal } from './QrScannerModal';
 import { FarmDesignSvg } from './graphics/NativeGraphics';
 import { mobileStyles as styles } from '../styles/mobileStyles';
@@ -669,8 +676,11 @@ interface ControllersListViewProps {
     farmId: string,
     facilityId: string,
     controllerId: string,
-    updates: { label?: string; crop?: string }
-  ) => { ok: true } | { ok: false; error: string };
+    updates: { label?: string; crop?: string; areaSqM?: number }
+  ) => { ok: true; canonicalCrops?: string[] } | { ok: false; error: string };
+  cropCycles?: CropCycleRecord[];
+  knownFarmCrops?: string[];
+  onQuickLogYield?: (cropName: string) => void;
   onDeleteController: (
     farmId: string,
     facilityId: string,
@@ -716,9 +726,29 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
   onRescanGateway,
   onRenameController,
   onDeleteController,
+  cropCycles = [],
+  knownFarmCrops = [],
+  onQuickLogYield,
   userRole = 'superadmin',
 }) => {
   const isSuperAdmin = userRole === 'superadmin';
+  const standardCropChips = Array.from(
+    new Set([
+      ...(facility.crops || []),
+      ...(facility.crop ? [facility.crop] : []),
+      ...knownFarmCrops,
+      ...STANDARD_CROP_OPTIONS,
+    ].filter(Boolean))
+  );
+  const bayClimateCtrl =
+    facility.controllers.find((c) => c.model === 'IntelliClimate Pro') ||
+    farm.facilities
+      .filter((f) => f.zone === facility.zone)
+      .flatMap((f) => f.controllers)
+      .find((c) => c.model === 'IntelliClimate Pro');
+  const bayIsZoneSharedClimate = Boolean(
+    bayClimateCtrl && !facility.controllers.some((c) => c.id === bayClimateCtrl.id)
+  );
   const facilityGateways = (() => {
     const matched: IntelliLinkGateway[] = [];
     const seen = new Set<string>();
@@ -764,6 +794,7 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
     facilityGateways[0] ? { [facilityGateways[0].id]: 'devices' } : {}
   );
   const [cropDrafts, setCropDrafts] = useState<Record<string, string>>({});
+  const [areaDrafts, setAreaDrafts] = useState<Record<string, string>>({});
   const [cropSavedIds, setCropSavedIds] = useState<Record<string, boolean>>({});
   const [cropErrors, setCropErrors] = useState<Record<string, string>>({});
   const [editingCtrlId, setEditingCtrlId] = useState<string | null>(null);
@@ -805,12 +836,25 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
     return ctrl.crop || '';
   };
 
+  const getAreaValue = (ctrl: FacilityNode['controllers'][number]) => {
+    if (areaDrafts[ctrl.id] !== undefined) return areaDrafts[ctrl.id];
+    const cy = cropCycles.find((c) => c.controller_serial === ctrl.serial && c.status === 'ACTIVE');
+    return String(ctrl.areaSqM || cy?.area_sqm || facility.areaSqM || 200);
+  };
+
   const saveControllerCrop = (ctrl: FacilityNode['controllers'][number]) => {
     const raw = getCropValue(ctrl);
-    const res = onRenameController(farm.id, facility.id, ctrl.id, { crop: raw });
+    const parsedArea = parseFloat(getAreaValue(ctrl));
+    const res = onRenameController(farm.id, facility.id, ctrl.id, {
+      crop: raw,
+      areaSqM: Number.isFinite(parsedArea) && parsedArea > 0 ? parsedArea : undefined,
+    });
     if (!res.ok) {
       setCropErrors((prev) => ({ ...prev, [ctrl.id]: res.error }));
       return;
+    }
+    if (res.canonicalCrops && res.canonicalCrops.length > 0) {
+      setCropDrafts((prev) => ({ ...prev, [ctrl.id]: res.canonicalCrops!.join(', ') }));
     }
     setCropErrors((prev) => {
       const next = { ...prev };
@@ -876,6 +920,27 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
         <Text style={styles.mutedSmall}>
           {farm.name} › {facility.name}
         </Text>
+        {isGrowFacilityType(facility.type) && bayClimateCtrl && (
+          <View
+            style={{
+              marginTop: 6,
+              padding: 8,
+              borderRadius: 8,
+              backgroundColor: '#EFF6FF',
+              borderWidth: 1,
+              borderColor: '#BFDBFE',
+            }}
+          >
+            <Text style={{ fontSize: 10.5, fontWeight: '800', color: '#1D4ED8' }}>
+              Shared Bay Climate: {bayClimateCtrl.model} ({bayClimateCtrl.serial})
+            </Text>
+            <Text style={{ fontSize: 10.5, color: '#1E40AF', marginTop: 1 }}>
+              {bayIsZoneSharedClimate
+                ? `Air Temp, VPD & CO2 shared across ${facility.zone} crops — each crop tracks its own weight & m² in Yield.`
+                : 'Air Temp, Humidity, VPD & PAR shared across all crops inside this bay; dosing & yield stay tracked per crop.'}
+            </Text>
+          </View>
+        )}
       </View>
 
       {facilityGateways.map((gw, gwIdx) => {
@@ -1113,44 +1178,157 @@ export const ControllersListView: React.FC<ControllersListViewProps> = ({
                           </TouchableOpacity>
                         </View>
 
-                        {isGrowFacilityType(facility.type) && (
-                          <View style={{ gap: 4 }}>
-                            <Text style={[styles.inputLabel, { marginBottom: 0 }]}>
-                              Crop(s) for This Controller (auto-syncs to Yield)
+                        {isGrowFacilityType(facility.type) && ctrl.model === 'IntelliClimate Pro' && (
+                          <View
+                            style={{
+                              backgroundColor: '#EFF6FF',
+                              borderRadius: 8,
+                              padding: 8,
+                              borderWidth: 1,
+                              borderColor: '#BFDBFE',
+                            }}
+                          >
+                            <Text style={{ fontSize: 11, fontWeight: '800', color: '#1D4ED8' }}>
+                              Shared Room Air & VPD Controller
                             </Text>
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                              <TextInput
-                                value={getCropValue(ctrl)}
-                                onChangeText={(txt) => {
-                                  setCropDrafts((prev) => ({ ...prev, [ctrl.id]: txt }));
-                                  setCropSavedIds((prev) => ({ ...prev, [ctrl.id]: false }));
-                                }}
-                                placeholder="Type crop(s), e.g. Vine Tomatoes, Basil"
-                                placeholderTextColor="#9CA3AF"
-                                style={[styles.textInput, { flex: 1 }]}
-                              />
-                              <TouchableOpacity
-                                onPress={() => saveControllerCrop(ctrl)}
-                                style={{
-                                  backgroundColor: '#15803D',
-                                  paddingVertical: 9,
-                                  paddingHorizontal: 14,
-                                  borderRadius: 8,
-                                }}
-                              >
-                                <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>
-                                  Save
-                                </Text>
-                              </TouchableOpacity>
-                            </View>
-                            {cropSaved && (
-                              <Text style={{ fontSize: 11, fontWeight: '700', color: '#15803D' }}>
-                                Saved crop assignment to controller & Yield.
-                              </Text>
-                            )}
-                            {cropErr && <Text style={styles.errorText}>{cropErr}</Text>}
+                            <Text style={{ fontSize: 10.5, color: '#1E40AF', marginTop: 2 }}>
+                              Supplies VPD, Air Temp, Humidity & CO2 telemetry for all crops in this bay/zone. Assign crop harvest tags on your dosing controllers.
+                            </Text>
                           </View>
                         )}
+
+                        {isGrowFacilityType(facility.type) && ctrl.model !== 'IntelliClimate Pro' && (() => {
+                          const hwCtx = resolveControllerHardwareContext(farm, facility, ctrl);
+                          const assignedCrops = getControllerCropList(ctrl);
+                          const ctrlCycle = cropCycles.find(
+                            (cy) => cy.controller_serial === ctrl.serial && cy.status === 'ACTIVE'
+                          );
+                          return (
+                            <View style={{ gap: 6 }}>
+                              <Text style={[styles.inputLabel, { marginBottom: 0 }]}>
+                                Standard Crop(s) + Canopy Area (m²) · Syncs Cycle & Yield
+                              </Text>
+                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                                <TextInput
+                                  value={getCropValue(ctrl)}
+                                  onChangeText={(txt) => {
+                                    setCropDrafts((prev) => ({ ...prev, [ctrl.id]: txt }));
+                                    setCropSavedIds((prev) => ({ ...prev, [ctrl.id]: false }));
+                                  }}
+                                  placeholder="Pick chip below or type crop..."
+                                  placeholderTextColor="#9CA3AF"
+                                  style={[styles.textInput, { flex: 1 }]}
+                                />
+                                <TextInput
+                                  value={getAreaValue(ctrl)}
+                                  onChangeText={(txt) => {
+                                    setAreaDrafts((prev) => ({ ...prev, [ctrl.id]: txt }));
+                                    setCropSavedIds((prev) => ({ ...prev, [ctrl.id]: false }));
+                                  }}
+                                  keyboardType="numeric"
+                                  placeholder="m²"
+                                  style={[styles.textInput, { width: 64, textAlign: 'center' }]}
+                                />
+                                <TouchableOpacity
+                                  onPress={() => saveControllerCrop(ctrl)}
+                                  style={{
+                                    backgroundColor: '#15803D',
+                                    paddingVertical: 9,
+                                    paddingHorizontal: 12,
+                                    borderRadius: 8,
+                                  }}
+                                >
+                                  <Text style={{ color: '#FFFFFF', fontSize: 12, fontWeight: '800' }}>
+                                    Save
+                                  </Text>
+                                </TouchableOpacity>
+                              </View>
+                              <View style={styles.presetRow}>
+                                {standardCropChips.slice(0, 6).map((cOption) => {
+                                  const draftTokens = getCropValue(ctrl)
+                                    .split(',')
+                                    .map((s) => normalizeCropKey(s))
+                                    .filter(Boolean);
+                                  const isSelected = draftTokens.includes(normalizeCropKey(cOption));
+                                  return (
+                                    <TouchableOpacity
+                                      key={`${ctrl.id}-${cOption}`}
+                                      style={[styles.presetBtn, isSelected && styles.presetBtnActive]}
+                                      onPress={() => {
+                                        const parts = getCropValue(ctrl)
+                                          .split(',')
+                                          .map((s) => s.trim())
+                                          .filter(Boolean);
+                                        const exists = parts.some(
+                                          (p) => normalizeCropKey(p) === normalizeCropKey(cOption)
+                                        );
+                                        const next = exists
+                                          ? parts.filter((p) => normalizeCropKey(p) !== normalizeCropKey(cOption))
+                                          : [...parts, cOption];
+                                        setCropDrafts((prev) => ({ ...prev, [ctrl.id]: next.join(', ') }));
+                                        setCropSavedIds((prev) => ({ ...prev, [ctrl.id]: false }));
+                                      }}
+                                    >
+                                      <Text style={[styles.presetText, isSelected && styles.presetTextActive]}>
+                                        {cOption.split('(')[0].trim()}
+                                      </Text>
+                                    </TouchableOpacity>
+                                  );
+                                })}
+                              </View>
+                              {assignedCrops.length > 1 && (
+                                <Text style={{ fontSize: 10.5, color: '#0369A1', fontWeight: '700' }}>
+                                  Shared Dosing ({assignedCrops.length} crops on {ctrl.serial}): shared EC/pH/pumps; Yield tracks weight per crop separately.
+                                </Text>
+                              )}
+                              {ctrlCycle && (
+                                <View
+                                  style={{
+                                    flexDirection: 'row',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    backgroundColor: '#F0FDF4',
+                                    borderWidth: 1,
+                                    borderColor: '#BBF7D0',
+                                    borderRadius: 8,
+                                    padding: 7,
+                                    gap: 6,
+                                  }}
+                                >
+                                  <View style={{ flex: 1 }}>
+                                    <Text style={{ fontSize: 10.5, fontWeight: '800', color: '#14532D' }}>
+                                      Active Cycle Day {ctrlCycle.summary?.days_elapsed ?? 1} · {ctrlCycle.area_sqm} m²
+                                    </Text>
+                                    <Text style={{ fontSize: 10, color: '#15803D' }}>
+                                      Avg EC {ctrlCycle.summary?.avg_ec?.toFixed(2) ?? facility.metrics.ec.toFixed(2)} · {ctrlCycle.summary?.total_doses ?? 0} doses · {hwCtx.climateCtrl ? `VPD ${hwCtx.climateCtrl.serial}` : 'Bay sensors'}
+                                    </Text>
+                                  </View>
+                                  {onQuickLogYield && (
+                                    <TouchableOpacity
+                                      onPress={() => onQuickLogYield(assignedCrops[0] || ctrlCycle.crop_name)}
+                                      style={{
+                                        backgroundColor: '#0F172A',
+                                        paddingVertical: 5,
+                                        paddingHorizontal: 9,
+                                        borderRadius: 6,
+                                      }}
+                                    >
+                                      <Text style={{ color: '#34D399', fontSize: 10.5, fontWeight: '800' }}>
+                                        Log Yield ›
+                                      </Text>
+                                    </TouchableOpacity>
+                                  )}
+                                </View>
+                              )}
+                              {cropSaved && (
+                                <Text style={{ fontSize: 11, fontWeight: '700', color: '#15803D' }}>
+                                  Saved standard crop & cycle ({getAreaValue(ctrl)} m²) → synced to Yield.
+                                </Text>
+                              )}
+                              {cropErr && <Text style={styles.errorText}>{cropErr}</Text>}
+                            </View>
+                          );
+                        })()}
 
                         <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
                           <TouchableOpacity
@@ -1651,6 +1829,7 @@ interface LinkControllerViewProps {
     cropName: string
   ) => { ok: true; crops: string[] } | { ok: false; error: string };
   userRole?: MobileAppRole;
+  knownFarmCrops?: string[];
 }
 
 export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
@@ -1658,6 +1837,7 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
   facility,
   gateways,
   onLink,
+  knownFarmCrops = [],
   userRole = 'superadmin',
 }) => {
   const isSuperAdmin = userRole === 'superadmin';
@@ -1669,6 +1849,7 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
   const [qrFeedback, setQrFeedback] = useState<string | null>(null);
   const [label, setLabel] = useState('');
   const [crop, setCrop] = useState('');
+  const [areaSqMInput, setAreaSqMInput] = useState(String(facility.areaSqM || 200));
   const [showCtrlScanner, setShowCtrlScanner] = useState(false);
   const [model, setModel] = useState<ControllerModel>('IntelliDose Controller');
   const [serial, setSerial] = useState('ID-7104-NZ');
@@ -1676,12 +1857,14 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
   const [usbPort, setUsbPort] = useState('USB-1');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const facilityCrops =
-    facility.crops && facility.crops.length > 0
-      ? facility.crops
-      : facility.crop
-        ? [facility.crop]
-        : [];
+  const facilityCrops = Array.from(
+    new Set([
+      ...(facility.crops || []),
+      ...(facility.crop ? [facility.crop] : []),
+      ...knownFarmCrops,
+      ...STANDARD_CROP_OPTIONS,
+    ].filter(Boolean))
+  );
 
   useEffect(() => {
     setCrop('');
@@ -1705,11 +1888,13 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
 
   const handleConfirm = () => {
     setErrorMsg(null);
+    const parsedArea = parseFloat(areaSqMInput);
     const res = onLink({
       farmId: farm.id,
       facilityId: facility.id,
       label: label.trim() || undefined,
       crop: isGrowFacilityType(facility.type) ? crop.trim() || undefined : undefined,
+      areaSqM: Number.isFinite(parsedArea) && parsedArea > 0 ? parsedArea : undefined,
       model,
       serial,
       intelliLinkId,
@@ -1876,22 +2061,31 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
         {isGrowFacilityType(facility.type) && (
           <View style={{ marginTop: 10, gap: 8 }}>
             <Text style={styles.inputLabel}>
-              5. Crop(s) Monitored by This Controller * (feeds Yield tab)
+              5. Standard Crop(s) & Bay Size (m²) * (starts Cycle & Yield)
             </Text>
-            <TextInput
-              value={crop}
-              onChangeText={setCrop}
-              placeholder="Type crop(s), e.g. Vine Tomatoes (comma for multiple)"
-              placeholderTextColor="#9CA3AF"
-              style={styles.textInput}
-            />
+            <View style={{ flexDirection: 'row', gap: 6 }}>
+              <TextInput
+                value={crop}
+                onChangeText={setCrop}
+                placeholder="Tap chip below or type crop..."
+                placeholderTextColor="#9CA3AF"
+                style={[styles.textInput, { flex: 1 }]}
+              />
+              <TextInput
+                value={areaSqMInput}
+                onChangeText={setAreaSqMInput}
+                keyboardType="numeric"
+                placeholder="m²"
+                style={[styles.textInput, { width: 70, textAlign: 'center' }]}
+              />
+            </View>
             {facilityCrops.length > 0 && (
               <View style={styles.presetRow}>
-                {facilityCrops.map((cName) => {
+                {facilityCrops.slice(0, 6).map((cName) => {
                   const selected = crop
                     .split(',')
-                    .map((s) => s.trim().toLowerCase())
-                    .includes(cName.toLowerCase());
+                    .map((s) => normalizeCropKey(s))
+                    .includes(normalizeCropKey(cName));
                   return (
                     <TouchableOpacity
                       key={cName}
@@ -1906,10 +2100,10 @@ export const LinkControllerView: React.FC<LinkControllerViewProps> = ({
                           .map((s) => s.trim())
                           .filter(Boolean);
                         const exists = parts.some(
-                          (p) => p.toLowerCase() === cName.toLowerCase()
+                          (p) => normalizeCropKey(p) === normalizeCropKey(cName)
                         );
                         const next = exists
-                          ? parts.filter((p) => p.toLowerCase() !== cName.toLowerCase())
+                          ? parts.filter((p) => normalizeCropKey(p) !== normalizeCropKey(cName))
                           : [...parts, cName];
                         setCrop(next.join(', '));
                       }}

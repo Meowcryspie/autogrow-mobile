@@ -92,6 +92,8 @@ export const AutogrowMobileApp: React.FC = () => {
     farms,
     gateways,
     yieldBatches,
+    cropCycles,
+    knownFarmCrops,
     siteTasks,
     gatewayLogs,
     historicalAlarms,
@@ -130,6 +132,7 @@ export const AutogrowMobileApp: React.FC = () => {
     addSiteTask,
     rescanGateway,
     applyRecipeToFacility,
+    applyWinningBatchRecipe,
     updateOperatorProfile,
     metrics,
     telemetryHistory,
@@ -200,6 +203,7 @@ export const AutogrowMobileApp: React.FC = () => {
   const [alarmsTimeframe, setAlarmsTimeframe] = useState<StandardTimeFilter>('24H');
   const [expandedCtrlOnEntry, setExpandedCtrlOnEntry] = useState<string | null>(null);
   const openConfigOnEntryRef = useRef<boolean>(false);
+  const openHarvestFormOnEntryRef = useRef<boolean>(false);
 
   const isDeepScreen = !ROOT_TABS.includes(activeScreen);
   const previousScreen: ScreenTab =
@@ -258,7 +262,8 @@ export const AutogrowMobileApp: React.FC = () => {
 
   useEffect(() => {
     setShowAddFacilityForm(false);
-    setShowAddHarvestForm(false);
+    setShowAddHarvestForm(openHarvestFormOnEntryRef.current);
+    openHarvestFormOnEntryRef.current = false;
     setShowFilterModal(false);
     scrollRef.current?.scrollTo({ y: 0, animated: false });
   }, [activeScreen]);
@@ -405,8 +410,8 @@ export const AutogrowMobileApp: React.FC = () => {
     routeMode !== 'DEMO_SAFE' &&
     Boolean(
       gatewayRuntime &&
-        !gatewayRuntime.controllerAttached &&
-        !gatewayRuntime.testGeneratorEnabled
+      !gatewayRuntime.controllerAttached &&
+      !gatewayRuntime.testGeneratorEnabled
     );
 
   const statusBadgeText =
@@ -643,12 +648,14 @@ export const AutogrowMobileApp: React.FC = () => {
               timeframe={yieldTimeframe}
               batches={yieldBatches}
               cropRecipes={cropRecipes}
+              cropCycles={cropCycles}
               showRecorder={showAddHarvestForm}
               onToggleRecorder={setShowAddHarvestForm}
               onAddBatch={addYieldBatch}
               onUpdateBatch={updateYieldBatch}
               onDeleteBatch={deleteYieldBatch}
               onApplyRecipe={applyRecipeToFacility}
+              onApplyWinningBatch={applyWinningBatchRecipe}
             />
           )}
 
@@ -729,6 +736,13 @@ export const AutogrowMobileApp: React.FC = () => {
               onDeleteController={deleteController}
               onDiscoverGateways={discoverGatewaysFromCloud}
               cloudEndpointUrl={cloudEndpointUrl}
+              cropCycles={cropCycles}
+              knownFarmCrops={knownFarmCrops}
+              onQuickLogYield={(cName) => {
+                setActiveYieldCrop(cName);
+                openHarvestFormOnEntryRef.current = true;
+                navigateTo('yield_crop');
+              }}
               userRole={authSession?.role || 'superadmin'}
             />
           )}
@@ -738,6 +752,7 @@ export const AutogrowMobileApp: React.FC = () => {
               farm={selectedFarm}
               facility={selectedFacility}
               gateways={gateways}
+              knownFarmCrops={knownFarmCrops}
               userRole={authSession?.role || 'superadmin'}
               onLink={(input) => {
                 const res = linkControllerToFacility(input);

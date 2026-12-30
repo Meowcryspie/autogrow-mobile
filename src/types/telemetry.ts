@@ -144,6 +144,7 @@ export interface AttachedController {
   doseCountTotal: number;
   linkMode: 'DEMO_SAFE' | 'EDGE_TLS';
   alarmConfigured?: boolean;
+  areaSqM?: number;
   settings: ControllerSettings;
   sensors: AttachedSensor[];
 }
@@ -184,20 +185,77 @@ export interface CloudDiscoveredGateway {
   lastPiIngestAt?: number;
 }
 
+export interface CropCycleSummary {
+  days_elapsed: number;
+  sample_count?: number;
+  avg_ec: number;
+  avg_ph: number;
+  avg_vpd: number;
+  avg_vwc: number;
+  avg_temp_air: number;
+  in_target_pct: number;
+  dose_a_count: number;
+  dose_b_count: number;
+  dose_acid_count: number;
+  total_doses: number;
+  target_ec: number;
+  target_ph: number;
+}
+
+export interface CropCycleRecord {
+  cycle_id: string;
+  farm_id: string;
+  facility_id: string;
+  facility_name: string;
+  controller_serial: string;
+  climate_serial?: string;
+  shared_with?: string;
+  crop_key: string;
+  crop_name: string;
+  area_sqm: number;
+  target_ec: number;
+  target_ph: number;
+  started_at: string;
+  status: 'ACTIVE' | 'HARVESTED';
+  summary?: CropCycleSummary;
+}
+
 export interface YieldBatchRecord {
   id: string;
   batchCode: string;
+  cycleId?: string;
   farmId: string;
+  facilityId?: string;
   facilityName: string;
   controllerSerial?: string;
+  climateSerial?: string;
+  sharedClimateWith?: string;
+  sharedDosingWith?: string;
+  cropKey?: string;
   crop: string;
+  startedAt?: string;
   harvestDate: string;
   totalKg: number;
+  gradeAKg?: number;
   areaSqM: number;
   cycleDays: number;
   yieldDensity: number;
+  dailyRateKg?: number;
   gradeAPercent: number;
   avgBrix: number;
+  targetEc?: number;
+  targetPh?: number;
+  avgEc?: number;
+  avgPh?: number;
+  avgVpd?: number;
+  avgVwc?: number;
+  avgTempAir?: number;
+  inTargetPct?: number;
+  doseACount?: number;
+  doseBCount?: number;
+  doseAcidCount?: number;
+  totalDoses?: number;
+  dosesPerKg?: number;
   envSummary?: string;
   notes?: string;
 }
@@ -229,6 +287,7 @@ export interface FacilityNode {
   zone: string;
   crop: string;
   crops?: string[];
+  areaSqM?: number;
   tileX?: number;
   tileY?: number;
   wTiles?: number;

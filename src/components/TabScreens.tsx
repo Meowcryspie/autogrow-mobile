@@ -23,6 +23,7 @@ import type {
   AlarmEvent,
   AttachedController,
   ConnectionMode,
+  CropCycleRecord,
   CropRecipe,
   FacilityNode,
   FarmEstate,
@@ -45,6 +46,12 @@ import type {
 import { getTimeFilterLabel, getTimeFilterMaxDays } from '../data/farmsSeed';
 import { TrendSparkChartSvg } from './graphics/NativeGraphics';
 import { calculateHarvestMetrics } from '../utils/qrParser';
+import {
+  buildCropBatchComparison,
+  canonicalizeCropName,
+  normalizeCropKey,
+  resolveControllerHardwareContext,
+} from '../utils/cropCatalog';
 import { mobileStyles as styles } from '../styles/mobileStyles';
 
 const formatCompactK = (val: number): string => {
@@ -127,10 +134,10 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
   const timeLabels =
     ecHist.length >= 2
       ? [
-          ecHist[0].recorded_at.slice(11, 16),
-          `${ecHist.length} SQLite pts${testGeneratorEnabled ? ' (TEST)' : ''}`,
-          ecHist[ecHist.length - 1].recorded_at.slice(11, 16),
-        ]
+        ecHist[0].recorded_at.slice(11, 16),
+        `${ecHist.length} SQLite pts${testGeneratorEnabled ? ' (TEST)' : ''}`,
+        ecHist[ecHist.length - 1].recorded_at.slice(11, 16),
+      ]
       : timeframe === '24H'
         ? ['00:00', '08:00', '16:00', 'Now']
         : timeframe === '7D'
@@ -363,23 +370,32 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
   const farmBatchesAll = batches.filter((b) => b.farmId === selectedFarm.id);
   const periodBatches = farmBatchesAll.filter((b) => isWithinPeriod(b.harvestDate));
   const growFacilities = selectedFarm.facilities.filter((fac) => isGrowFacilityType(fac.type));
-  const farmCropOptions = Array.from(
-    new Set([
-      ...growFacilities.flatMap((fac) => [
-        fac.crop,
-        ...(fac.crops || []),
-        ...fac.controllers.flatMap((c) => [c.crop, ...(c.crops || [])]),
-      ]),
-      ...farmBatchesAll.map((b) => b.crop),
-    ].filter((c): c is string => Boolean(c && c.trim())))
-  );
+
+  // Deduplicate crops by normalized cropKey so typos/case never create split Yield cards
+  const cropMap = new Map<string, string>();
+  const registerCanonicalCrop = (raw?: string) => {
+    if (!raw || !raw.trim()) return;
+    const { cropName, cropKey } = canonicalizeCropName(raw);
+    if (cropKey && !cropMap.has(cropKey)) cropMap.set(cropKey, cropName);
+  };
+  for (const fac of growFacilities) {
+    registerCanonicalCrop(fac.crop);
+    (fac.crops || []).forEach(registerCanonicalCrop);
+    for (const ctrl of fac.controllers) {
+      if (ctrl.model === 'IntelliClimate Pro') continue;
+      registerCanonicalCrop(ctrl.crop);
+      (ctrl.crops || []).forEach(registerCanonicalCrop);
+    }
+  }
+  farmBatchesAll.forEach((b) => registerCanonicalCrop(b.crop));
+  const farmCropOptions = Array.from(cropMap.values());
 
   const effectiveCrops =
     cropFilter === 'ALL'
       ? farmCropOptions
       : farmCropOptions.filter(
         (c) =>
-          c.toLowerCase() === cropFilter.toLowerCase() ||
+          normalizeCropKey(c) === normalizeCropKey(cropFilter) ||
           c.toLowerCase().includes(cropFilter.toLowerCase().split(' ')[0])
       );
   const displayCrops =
@@ -410,9 +426,8 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
 
       {/* Per-Crop Cards: Collapsed White by Default · Tap Card to Expand & Highlight Green · Button Opens Crop Records */}
       {displayCrops.map((cropName) => {
-        const cropBatchesPeriod = periodBatches.filter(
-          (b) => b.crop.toLowerCase() === cropName.toLowerCase()
-        );
+        const comp = buildCropBatchComparison(batches, selectedFarm.id, cropName, maxDays);
+        const cropBatchesPeriod = comp.batches;
         const totalKgCrop = cropBatchesPeriod.reduce((s, b) => s + b.totalKg, 0);
         const meanCropDensity =
           cropBatchesPeriod.length > 0
@@ -444,13 +459,24 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
             ...fac.controllers.flatMap((c) => [c.crop, ...(c.crops || [])]),
           ]
             .filter(Boolean)
-            .map((x) => String(x).toLowerCase());
-          const token = cropName.toLowerCase().split(' ')[0];
-          return allFacCrops.some(
-            (c) => c === cropName.toLowerCase() || (token.length >= 3 && c.includes(token))
-          );
+            .map((x) => normalizeCropKey(x));
+          return allFacCrops.includes(normalizeCropKey(cropName));
         });
-        const linkedCtrls = linkedGrowRooms.flatMap((fac) => fac.controllers);
+        const linkedDosingCtrls = linkedGrowRooms
+          .flatMap((fac) => fac.controllers)
+          .filter((c) => c.model !== 'IntelliClimate Pro');
+        const hasSharedDosing = linkedDosingCtrls.some(
+          (c) => (c.crops || []).length > 1
+        );
+        const climateCtrls = linkedGrowRooms.flatMap((fac) =>
+          resolveControllerHardwareContext(
+            selectedFarm,
+            fac,
+            fac.controllers[0],
+            cropName
+          ).climateCtrl || []
+        );
+        const hasSharedClimate = climateCtrls.length > 0;
 
         return (
           <View
@@ -474,10 +500,18 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
                     <Text style={styles.mutedSmall}>
                       {cropBatchesPeriod.length}{' '}
                       {cropBatchesPeriod.length === 1 ? 'record' : 'records'}
-                      {linkedCtrls.length > 0
-                        ? ` · ${linkedCtrls.map((c) => c.serial).join(', ')} · EC ${linkedGrowRooms[0].metrics.ec.toFixed(2)}`
+                      {linkedDosingCtrls.length > 0
+                        ? ` · ${linkedDosingCtrls.map((c) => c.serial).join(', ')} · EC ${linkedGrowRooms[0].metrics.ec.toFixed(2)}`
                         : ''}
                     </Text>
+                    {(comp.bestBatch || hasSharedClimate || hasSharedDosing) && (
+                      <Text style={{ fontSize: 10.5, fontWeight: '700', color: '#0369A1', marginTop: 2 }}>
+                        {comp.bestBatch ? `Best: ${comp.bestBatch.yieldDensity} kg/m²` : ''}
+                        {comp.deltaPct > 0 ? ` (+${comp.deltaPct}%)` : ''}
+                        {hasSharedClimate ? `${comp.bestBatch ? ' · ' : ''}Shared Climate` : ''}
+                        {hasSharedDosing ? ' · Shared Dosing' : ''}
+                      </Text>
+                    )}
                   </View>
                 </View>
                 <ChevronDown
@@ -550,6 +584,7 @@ interface YieldCropDetailViewProps {
   timeframe: StandardTimeFilter;
   batches: YieldBatchRecord[];
   cropRecipes: CropRecipe[];
+  cropCycles?: CropCycleRecord[];
   showRecorder: boolean;
   onToggleRecorder: (open: boolean) => void;
   onAddBatch: (input: RecordHarvestInput) => { ok: true } | { ok: false; error: string };
@@ -559,6 +594,7 @@ interface YieldCropDetailViewProps {
   ) => void;
   onDeleteBatch: (batchId: string) => void;
   onApplyRecipe: (farmId: string, facilityId: string, recipe: CropRecipe) => void;
+  onApplyWinningBatch?: (farmId: string, facilityId: string, batch: YieldBatchRecord) => void;
 }
 
 export const YieldCropDetailView: React.FC<YieldCropDetailViewProps> = ({
@@ -567,12 +603,14 @@ export const YieldCropDetailView: React.FC<YieldCropDetailViewProps> = ({
   timeframe,
   batches,
   cropRecipes,
+  cropCycles = [],
   showRecorder,
   onToggleRecorder,
   onAddBatch,
   onUpdateBatch,
   onDeleteBatch,
   onApplyRecipe,
+  onApplyWinningBatch,
 }) => {
   const maxDays = getTimeFilterMaxDays(timeframe);
   const growFacilities = farm.facilities.filter((f) => isGrowFacilityType(f.type));
@@ -582,16 +620,17 @@ export const YieldCropDetailView: React.FC<YieldCropDetailViewProps> = ({
     fac: FacilityNode;
     ctrl?: AttachedController;
   }>((fac) => {
-    if (fac.controllers.length === 0) {
-      return [{ key: `${fac.id}::none`, fac, ctrl: undefined }];
+    const dosingCtrls = fac.controllers.filter((c) => c.model !== 'IntelliClimate Pro');
+    if (dosingCtrls.length === 0) {
+      return [{ key: `${fac.id}::none`, fac, ctrl: fac.controllers[0] }];
     }
-    return fac.controllers.map((ctrl) => ({
+    return dosingCtrls.map((ctrl) => ({
       key: `${fac.id}::${ctrl.id}`,
       fac,
       ctrl,
     }));
   });
-  const cropFirstToken = cropName.toLowerCase().split(' ')[0];
+  const cropKeyTarget = normalizeCropKey(cropName);
   const matchingChoices = controllerChoices.filter(({ fac, ctrl }) => {
     const crops = [
       ctrl?.crop,
@@ -600,12 +639,8 @@ export const YieldCropDetailView: React.FC<YieldCropDetailViewProps> = ({
       ...(fac.crops || []),
     ]
       .filter(Boolean)
-      .map((x) => String(x).toLowerCase());
-    return crops.some(
-      (c) =>
-        c === cropName.toLowerCase() ||
-        (cropFirstToken.length >= 3 && c.includes(cropFirstToken))
-    );
+      .map((x) => normalizeCropKey(x));
+    return crops.includes(cropKeyTarget);
   });
   const scopedChoices =
     matchingChoices.length > 0 ? matchingChoices : controllerChoices;
@@ -614,14 +649,40 @@ export const YieldCropDetailView: React.FC<YieldCropDetailViewProps> = ({
   const [showAiRecipes, setShowAiRecipes] = useState(false);
   const [recipeTargetFacId, setRecipeTargetFacId] = useState(defaultChoice?.fac.id || '');
   const [appliedRecipeMsg, setAppliedRecipeMsg] = useState<string | null>(null);
+  const [appliedWinMsg, setAppliedWinMsg] = useState<string | null>(null);
 
   const [selectedSourceKey, setSelectedSourceKey] = useState(defaultChoice?.key || '');
   const activeChoice =
     scopedChoices.find((c) => c.key === selectedSourceKey) || defaultChoice;
   const selectedFac = activeChoice?.fac || facilityPool[0];
   const selectedCtrl = activeChoice?.ctrl;
+  const hwCtx = selectedFac && selectedCtrl
+    ? resolveControllerHardwareContext(farm, selectedFac, selectedCtrl, cropName)
+    : undefined;
+  const activeCycle = cropCycles.find(
+    (cy) =>
+      cy.status === 'ACTIVE' &&
+      (!selectedCtrl || cy.controller_serial === selectedCtrl.serial) &&
+      (cy.crop_key === cropKeyTarget || cy.crop_name.toLowerCase() === cropName.toLowerCase())
+  );
+
+  const cycleDaysAuto = activeCycle?.summary?.days_elapsed ?? 45;
+  const areaSqMAuto = selectedCtrl?.areaSqM || activeCycle?.area_sqm || selectedFac?.areaSqM || 200;
+  const avgEcAuto = activeCycle?.summary?.avg_ec ?? selectedFac?.metrics.ec ?? 2.2;
+  const avgPhAuto = activeCycle?.summary?.avg_ph ?? selectedFac?.metrics.ph ?? 5.8;
+  const avgVpdAuto = activeCycle?.summary?.avg_vpd ?? selectedFac?.metrics.vpd ?? 1.15;
+  const avgVwcAuto = activeCycle?.summary?.avg_vwc ?? selectedFac?.metrics.vwc ?? 64.0;
+  const avgTempAuto = activeCycle?.summary?.avg_temp_air ?? 24.0;
+  const inTargetAuto = activeCycle?.summary?.in_target_pct ?? 94.5;
+  const doseAAuto = activeCycle?.summary?.dose_a_count ?? 180;
+  const doseBAuto = activeCycle?.summary?.dose_b_count ?? 180;
+  const doseAcidAuto = activeCycle?.summary?.dose_acid_count ?? 40;
+  const totalDosesAuto = activeCycle?.summary?.total_doses ?? doseAAuto + doseBAuto + doseAcidAuto;
+  const targetEcAuto = activeCycle?.target_ec ?? selectedFac?.metrics.targetEc ?? 2.2;
+  const targetPhAuto = activeCycle?.target_ph ?? selectedFac?.metrics.targetPh ?? 5.8;
+
   const envSnapshot = selectedFac
-    ? `EC ${selectedFac.metrics.ec.toFixed(2)} · pH ${selectedFac.metrics.ph.toFixed(2)} · VPD ${selectedFac.metrics.vpd.toFixed(2)} · VWC ${selectedFac.metrics.vwc.toFixed(0)}%`
+    ? `EC ${avgEcAuto.toFixed(2)} · pH ${avgPhAuto.toFixed(2)} · VPD ${avgVpdAuto.toFixed(2)}${hwCtx?.climateCtrl ? ` (${hwCtx.climateCtrl.serial})` : ''} · ${totalDosesAuto} doses`
     : undefined;
 
   const [facilityName, setFacilityName] = useState(
@@ -629,11 +690,16 @@ export const YieldCropDetailView: React.FC<YieldCropDetailViewProps> = ({
   );
   const [batchCode, setBatchCode] = useState('');
   const [totalKgInput, setTotalKgInput] = useState('1200');
-  const [areaInput, setAreaInput] = useState('40');
-  const [cycleInput, setCycleInput] = useState('45');
+  const [areaInput, setAreaInput] = useState(String(areaSqMAuto));
+  const [cycleInput, setCycleInput] = useState(String(cycleDaysAuto));
   const [gradeAKgInput, setGradeAKgInput] = useState('1140');
   const [brixInput, setBrixInput] = useState('8.2');
   const [errMsg, setErrMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setAreaInput(String(areaSqMAuto));
+    setCycleInput(String(cycleDaysAuto));
+  }, [selectedSourceKey, cropName, areaSqMAuto, cycleDaysAuto]);
 
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editKg, setEditKg] = useState('');
@@ -642,6 +708,7 @@ export const YieldCropDetailView: React.FC<YieldCropDetailViewProps> = ({
   const matchedRecipes = cropRecipes.filter((rec) => {
     const firstWord = cropName.toLowerCase().split(' ')[0];
     return (
+      normalizeCropKey(rec.crop) === cropKeyTarget ||
       rec.crop.toLowerCase().includes(firstWord) ||
       cropName.toLowerCase().includes(rec.crop.toLowerCase().split(' ')[0])
     );
@@ -649,17 +716,8 @@ export const YieldCropDetailView: React.FC<YieldCropDetailViewProps> = ({
   const cropSpecificRecipes =
     matchedRecipes.length > 0 ? matchedRecipes : cropRecipes.slice(0, 1);
 
-  const cropBatches = batches.filter((b) => {
-    if (b.farmId !== farm.id) return false;
-    const sameCrop =
-      b.crop.toLowerCase() === cropName.toLowerCase() ||
-      b.crop.toLowerCase().includes(cropName.toLowerCase().split(' ')[0]);
-    if (!sameCrop) return false;
-    const parsed = new Date(b.harvestDate);
-    if (Number.isNaN(parsed.getTime())) return true;
-    const ageDays = Math.max(0, (Date.now() - parsed.getTime()) / (1000 * 60 * 60 * 24));
-    return ageDays <= maxDays;
-  });
+  const comparison = buildCropBatchComparison(batches, farm.id, cropName, maxDays);
+  const cropBatches = comparison.batches;
 
   const totalKgCrop = cropBatches.reduce((s, b) => s + b.totalKg, 0);
   const meanCropDensity =
@@ -677,20 +735,40 @@ export const YieldCropDetailView: React.FC<YieldCropDetailViewProps> = ({
     cycleDays: parseFloat(cycleInput) || 1,
     gradeAKg: parseFloat(gradeAKgInput) || 0,
   });
+  const previewDosesPerKg =
+    previewCalc.totalKg > 0 ? (totalDosesAuto / previewCalc.totalKg).toFixed(2) : '0.00';
 
   const handleSaveBatch = () => {
     setErrMsg(null);
     const res = onAddBatch({
       batchCode,
+      cycleId: activeCycle?.cycle_id,
       farmId: farm.id,
+      facilityId: selectedFac?.id,
       facilityName: selectedFac?.name || facilityName,
       controllerSerial: selectedCtrl?.serial,
+      climateSerial: hwCtx?.climateCtrl?.serial || activeCycle?.climate_serial,
+      sharedClimateWith: hwCtx?.sharedClimateWith.join(', ') || undefined,
+      sharedDosingWith: hwCtx?.sharedDosingWith.join(', ') || undefined,
       crop: cropName,
+      startedAt: activeCycle?.started_at,
       totalKg: parseFloat(totalKgInput) || 0,
       areaSqM: parseFloat(areaInput) || 0,
-      cycleDays: parseFloat(cycleInput) || 30,
+      cycleDays: parseFloat(cycleInput) || cycleDaysAuto,
       gradeAKg: parseFloat(gradeAKgInput) || 0,
       avgBrix: parseFloat(brixInput) || 7.5,
+      targetEc: targetEcAuto,
+      targetPh: targetPhAuto,
+      avgEc: avgEcAuto,
+      avgPh: avgPhAuto,
+      avgVpd: avgVpdAuto,
+      avgVwc: avgVwcAuto,
+      avgTempAir: avgTempAuto,
+      inTargetPct: inTargetAuto,
+      doseACount: doseAAuto,
+      doseBCount: doseBAuto,
+      doseAcidCount: doseAcidAuto,
+      totalDoses: totalDosesAuto,
       envSummary: envSnapshot,
     });
     if (!res.ok) {
@@ -861,9 +939,26 @@ export const YieldCropDetailView: React.FC<YieldCropDetailViewProps> = ({
               }}
             >
               <Text style={{ fontSize: 11, fontWeight: '800', color: '#15803D' }}>
-                Auto-Filled Environment {selectedCtrl ? `· ${selectedCtrl.label || selectedCtrl.model} (${selectedCtrl.serial})` : ''}
+                Auto-Filled Cycle & Dosing {selectedCtrl ? `· ${selectedCtrl.label || selectedCtrl.model} (${selectedCtrl.serial})` : ''}
+              </Text>
+              <Text style={styles.monoSmall}>
+                {cycleDaysAuto}d cycle · Target EC {targetEcAuto.toFixed(1)} / pH {targetPhAuto.toFixed(1)} · {inTargetAuto}% in-target
               </Text>
               <Text style={styles.monoSmall}>{envSnapshot}</Text>
+              <Text style={{ fontSize: 10, color: '#475569' }}>
+                Pumps: Nut A {doseAAuto}x · Nut B {doseBAuto}x · Acid {doseAcidAuto}x
+                {hwCtx?.climateCtrl ? ` · Shared Climate: ${hwCtx.climateCtrl.serial}` : ''}
+              </Text>
+              {hwCtx && hwCtx.sharedDosingWith.length > 0 && (
+                <Text style={{ fontSize: 10, fontWeight: '700', color: '#0369A1' }}>
+                  Shared dosing tank with {hwCtx.sharedDosingWith.join(', ')} — enter only {cropName} area & kg below.
+                </Text>
+              )}
+              {hwCtx && hwCtx.sharedClimateWith.length > 0 && (
+                <Text style={{ fontSize: 10, color: '#1D4ED8' }}>
+                  Shared bay climate ({hwCtx.climateCtrl?.serial}) also covers {hwCtx.sharedClimateWith.join(', ')}.
+                </Text>
+              )}
             </View>
           )}
 
@@ -936,8 +1031,7 @@ export const YieldCropDetailView: React.FC<YieldCropDetailViewProps> = ({
               {previewCalc.yieldDensity} kg/m²
             </Text>
             <Text style={styles.monoSmall}>
-              Grade A Packout = {previewCalc.gradeAPercent}% · Daily Rate ={' '}
-              {previewCalc.dailyRateKg} kg/day
+              Grade A Packout = {previewCalc.gradeAPercent}% · {previewCalc.dailyRateKg} kg/day · {previewDosesPerKg} doses/kg
             </Text>
           </View>
 
@@ -956,6 +1050,51 @@ export const YieldCropDetailView: React.FC<YieldCropDetailViewProps> = ({
         >
           <Text style={styles.primaryDarkBtnText}>+ Create Yield Record for {cropName}</Text>
         </TouchableOpacity>
+      )}
+
+      {comparison.bestBatch && (
+        <View style={[styles.whiteCard, { borderColor: '#BBF7D0', backgroundColor: '#F0FDF4', gap: 6 }]}>
+          <Text style={{ fontSize: 12.5, fontWeight: '800', color: '#14532D' }}>
+            Winning Recipe ({comparison.bestBatch.batchCode}) · {comparison.bestBatch.yieldDensity} kg/m²
+            {comparison.deltaPct > 0 ? ` (+${comparison.deltaPct}% vs prior)` : ''}
+          </Text>
+          <Text style={{ fontSize: 11, color: '#15803D', fontWeight: '700' }}>
+            Dosed: Target EC {(comparison.bestBatch.targetEc ?? comparison.bestBatch.avgEc ?? 2.4).toFixed(1)} · {comparison.bestBatch.totalDoses ?? 0} doses ({comparison.bestBatch.inTargetPct ?? 95}% in-target)
+          </Text>
+          <Text style={{ fontSize: 10.5, color: '#334155' }}>
+            Read: Avg EC {(comparison.bestBatch.avgEc ?? 2.4).toFixed(2)} · pH {(comparison.bestBatch.avgPh ?? 5.8).toFixed(2)} · VPD {(comparison.bestBatch.avgVpd ?? 1.15).toFixed(2)}
+            {comparison.bestBatch.climateSerial ? ` (${comparison.bestBatch.climateSerial})` : ''} → Got {comparison.bestBatch.gradeAPercent}% Grade A
+          </Text>
+          {appliedWinMsg && <Text style={styles.successText}>{appliedWinMsg}</Text>}
+          {selectedFac && (
+            <TouchableOpacity
+              style={[styles.primaryDarkBtn, { marginTop: 2 }]}
+              onPress={() => {
+                if (onApplyWinningBatch) {
+                  onApplyWinningBatch(farm.id, selectedFac.id, comparison.bestBatch!);
+                } else {
+                  onApplyRecipe(farm.id, selectedFac.id, {
+                    id: `win-${comparison.bestBatch!.id}`,
+                    crop: cropName,
+                    stage: 'Peak',
+                    targetEc: comparison.bestBatch!.targetEc ?? comparison.bestBatch!.avgEc ?? 2.4,
+                    targetPh: comparison.bestBatch!.targetPh ?? comparison.bestBatch!.avgPh ?? 5.8,
+                    targetVpd: comparison.bestBatch!.avgVpd ?? 1.15,
+                    historicalDensity: comparison.bestBatch!.yieldDensity,
+                    note: `Winning recipe from ${comparison.bestBatch!.batchCode}`,
+                  });
+                }
+                setAppliedWinMsg(
+                  `Applied ${comparison.bestBatch!.batchCode} targets (EC ${(comparison.bestBatch!.targetEc ?? comparison.bestBatch!.avgEc ?? 2.4).toFixed(1)} / pH ${(comparison.bestBatch!.targetPh ?? comparison.bestBatch!.avgPh ?? 5.8).toFixed(1)}) to ${selectedFac.name.split('·')[0].trim()}`
+                );
+              }}
+            >
+              <Text style={styles.primaryDarkBtnText}>
+                Apply Winning Recipe to {selectedCtrl?.serial || selectedFac.name.split('·')[0].trim()}
+              </Text>
+            </TouchableOpacity>
+          )}
+        </View>
       )}
 
       <View style={styles.whiteCard}>
@@ -990,10 +1129,20 @@ export const YieldCropDetailView: React.FC<YieldCropDetailViewProps> = ({
                       <Text style={styles.pinBadgeText}>{b.batchCode}</Text>
                     </View>
                   </View>
-                  {(b.controllerSerial || b.envSummary) && (
+                  {(b.controllerSerial || b.envSummary || b.totalDoses) && (
                     <Text style={[styles.monoSmall, { color: '#15803D' }]}>
                       {b.controllerSerial ? `${b.controllerSerial} · ` : ''}
-                      {b.envSummary || ''}
+                      {b.avgEc !== undefined
+                        ? `Target EC ${(b.targetEc ?? b.avgEc).toFixed(1)} · Avg EC ${b.avgEc.toFixed(2)} / pH ${(b.avgPh ?? 5.8).toFixed(2)}${b.totalDoses ? ` · ${b.totalDoses} doses` : ''}`
+                        : b.envSummary || ''}
+                    </Text>
+                  )}
+                  {(b.sharedDosingWith || b.sharedClimateWith || b.climateSerial) && (
+                    <Text style={{ fontSize: 10, color: '#0369A1', fontWeight: '700' }}>
+                      {b.sharedDosingWith ? `Shared dosing (${b.sharedDosingWith})` : ''}
+                      {b.sharedDosingWith && (b.sharedClimateWith || b.climateSerial) ? ' · ' : ''}
+                      {b.climateSerial ? `Climate: ${b.climateSerial}` : ''}
+                      {b.sharedClimateWith ? ` (shared w/ ${b.sharedClimateWith})` : ''}
                     </Text>
                   )}
                   <View style={styles.farmCardFooter}>
@@ -1942,144 +2091,144 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
       {/* Direct IntelliLink Pi Connection (Superadmin Only) */}
       {isSuperAdmin && (
-      <View style={styles.whiteCard}>
-        <TouchableOpacity
-          style={styles.rowBetweenCenter}
-          onPress={() => setShowTechLink((v) => !v)}
-        >
-          <View style={[styles.rowGap8, { flex: 1, minWidth: 0 }]}>
-            <ShieldCheck size={16} color={connectionMode === 'CONNECTED' ? '#15803D' : '#4B5563'} />
-            <Text style={{ fontSize: 12.5, fontWeight: '700', color: '#374151', flex: 1, flexShrink: 1 }}>
-              IntelliLink Pi Connection
+        <View style={styles.whiteCard}>
+          <TouchableOpacity
+            style={styles.rowBetweenCenter}
+            onPress={() => setShowTechLink((v) => !v)}
+          >
+            <View style={[styles.rowGap8, { flex: 1, minWidth: 0 }]}>
+              <ShieldCheck size={16} color={connectionMode === 'CONNECTED' ? '#15803D' : '#4B5563'} />
+              <Text style={{ fontSize: 12.5, fontWeight: '700', color: '#374151', flex: 1, flexShrink: 1 }}>
+                IntelliLink Pi Connection
+              </Text>
+            </View>
+            <Text style={{ fontSize: 11, fontWeight: '700', color: '#15803D', flexShrink: 0 }}>
+              {showTechLink ? 'Hide' : 'Configure'}
             </Text>
-          </View>
-          <Text style={{ fontSize: 11, fontWeight: '700', color: '#15803D', flexShrink: 0 }}>
-            {showTechLink ? 'Hide' : 'Configure'}
-          </Text>
-        </TouchableOpacity>
+          </TouchableOpacity>
 
-        {showTechLink && (
-          <View style={{ marginTop: 10 }}>
-            <Text style={{ fontSize: 11, color: '#4B5563', lineHeight: 16, marginBottom: 8 }}>
-              Enter your Raspberry Pi IP address on the same Wi-Fi / hotspot to connect directly.
-            </Text>
+          {showTechLink && (
+            <View style={{ marginTop: 10 }}>
+              <Text style={{ fontSize: 11, color: '#4B5563', lineHeight: 16, marginBottom: 8 }}>
+                Enter your Raspberry Pi IP address on the same Wi-Fi / hotspot to connect directly.
+              </Text>
 
-            <View style={[styles.presetRow, { marginBottom: 8 }]}>
+              <View style={[styles.presetRow, { marginBottom: 8 }]}>
+                <TouchableOpacity
+                  style={styles.presetBtn}
+                  onPress={() => {
+                    setUrlInput('10.60.23.237');
+                    setErrorMsg(null);
+                  }}
+                >
+                  <Text style={styles.presetText}>Fill Test Pi IP (10.60.23.237)</Text>
+                </TouchableOpacity>
+              </View>
+
+              <Text style={styles.inputLabel}>IntelliLink Pi IP Address</Text>
+              <TextInput
+                value={urlInput}
+                onChangeText={setUrlInput}
+                placeholder="e.g. 10.60.23.237"
+                placeholderTextColor="#9CA3AF"
+                autoCapitalize="none"
+                autoCorrect={false}
+                style={styles.textInput}
+              />
+
               <TouchableOpacity
-                style={styles.presetBtn}
-                onPress={() => {
-                  setUrlInput('10.60.23.237');
-                  setErrorMsg(null);
-                }}
+                onPress={() => setShowAdvancedCloud((v) => !v)}
+                style={{ marginTop: 10, alignSelf: 'flex-start' }}
               >
-                <Text style={styles.presetText}>Fill Test Pi IP (10.60.23.237)</Text>
+                <Text style={{ fontSize: 11, fontWeight: '700', color: '#475569' }}>
+                  {showAdvancedCloud ? '▾ Hide Optional Cloud Relay / Token' : '▸ Optional Cloud Relay / Token'}
+                </Text>
+              </TouchableOpacity>
+
+              {showAdvancedCloud && (
+                <View style={{ marginTop: 6 }}>
+                  <Text style={styles.inputLabel}>Remote Cloud Relay URL (Optional)</Text>
+                  <TextInput
+                    value={cloudUrlInput}
+                    onChangeText={setCloudUrlInput}
+                    placeholder="https://api.autogrow.my"
+                    placeholderTextColor="#9CA3AF"
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    style={styles.textInput}
+                  />
+
+                  <Text style={[styles.inputLabel, { marginTop: 10 }]}>
+                    API Bearer Token {hasToken ? '(Saved)' : '(Optional)'}
+                  </Text>
+                  <TextInput
+                    value={tokenInput}
+                    onChangeText={setTokenInput}
+                    placeholder="Paste bearer token"
+                    placeholderTextColor="#9CA3AF"
+                    secureTextEntry
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    style={styles.textInput}
+                  />
+                </View>
+              )}
+
+              {connectionMode !== 'DEMO_SAFE' && gatewayRuntime && (
+                <View style={{ marginTop: 10, padding: 10, borderRadius: 8, backgroundColor: '#0F172A', gap: 4 }}>
+                  <Text style={{ fontSize: 11, fontWeight: '800', color: '#34D399' }}>
+                    {routeMode === 'CLOUD_RELAY' ? 'CLOUD RELAY ACTIVE' : 'ON-SITE DIRECT ACTIVE'} · {gatewayRuntime.gatewayId}
+                  </Text>
+                  <Text style={{ fontSize: 10.5, color: '#CBD5E1' }}>
+                    CPU {gatewayRuntime.cpuTempC ?? '--'}°C · Free {gatewayRuntime.memFreeMb ?? '--'} MB · SCADA ({gatewayRuntime.scadaClients}) · Mobile ({gatewayRuntime.mobileClients})
+                  </Text>
+                  <Text style={{ fontSize: 10.5, color: gatewayRuntime.controllerAttached ? '#34D399' : '#FBBF24' }}>
+                    USB: {gatewayRuntime.controllerAttached ? `${gatewayRuntime.usbDevices.length} Attached` : '0 USB Controllers Attached'}
+                  </Text>
+                  <View style={[styles.actionPairRow, { marginTop: 4 }]}>
+                    <TouchableOpacity
+                      style={[styles.crumbChip, { flex: 1, alignItems: 'center' }]}
+                      onPress={async () => {
+                        const ok = await onSendPing('Ping from Mobile Profile');
+                        setStatusMsg(ok ? 'Ping sent to Pi & SCADA.' : 'Ping failed — check gateway link.');
+                      }}
+                    >
+                      <Text style={[styles.crumbChipText, { color: '#0369A1' }]}>Ping Pi</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.crumbChip, { flex: 1, alignItems: 'center' }]}
+                      onPress={async () => {
+                        const res = await onScanUsb();
+                        setStatusMsg(res.message);
+                      }}
+                    >
+                      <Text style={[styles.crumbChipText, { color: '#15803D' }]}>Scan USB</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              )}
+
+              {(errorMsg || linkNotice) && (
+                <Text style={styles.errorText}>{errorMsg || linkNotice}</Text>
+              )}
+              {statusMsg && <Text style={styles.successText}>{statusMsg}</Text>}
+
+              <TouchableOpacity
+                style={[styles.primaryDarkBtn, { marginTop: 12 }]}
+                onPress={handleSaveEdge}
+              >
+                <Wifi size={15} color="#34D399" />
+                <Text style={styles.primaryDarkBtnText}>Connect to Pi</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity style={styles.secondaryOutlineBtn} onPress={handleWipe}>
+                <Text style={styles.secondaryOutlineText}>
+                  Disconnect / Clear Saved IP
+                </Text>
               </TouchableOpacity>
             </View>
-
-            <Text style={styles.inputLabel}>IntelliLink Pi IP Address</Text>
-            <TextInput
-              value={urlInput}
-              onChangeText={setUrlInput}
-              placeholder="e.g. 10.60.23.237"
-              placeholderTextColor="#9CA3AF"
-              autoCapitalize="none"
-              autoCorrect={false}
-              style={styles.textInput}
-            />
-
-            <TouchableOpacity
-              onPress={() => setShowAdvancedCloud((v) => !v)}
-              style={{ marginTop: 10, alignSelf: 'flex-start' }}
-            >
-              <Text style={{ fontSize: 11, fontWeight: '700', color: '#475569' }}>
-                {showAdvancedCloud ? '▾ Hide Optional Cloud Relay / Token' : '▸ Optional Cloud Relay / Token'}
-              </Text>
-            </TouchableOpacity>
-
-            {showAdvancedCloud && (
-              <View style={{ marginTop: 6 }}>
-                <Text style={styles.inputLabel}>Remote Cloud Relay URL (Optional)</Text>
-                <TextInput
-                  value={cloudUrlInput}
-                  onChangeText={setCloudUrlInput}
-                  placeholder="https://api.autogrow.my"
-                  placeholderTextColor="#9CA3AF"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  style={styles.textInput}
-                />
-
-                <Text style={[styles.inputLabel, { marginTop: 10 }]}>
-                  API Bearer Token {hasToken ? '(Saved)' : '(Optional)'}
-                </Text>
-                <TextInput
-                  value={tokenInput}
-                  onChangeText={setTokenInput}
-                  placeholder="Paste bearer token"
-                  placeholderTextColor="#9CA3AF"
-                  secureTextEntry
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  style={styles.textInput}
-                />
-              </View>
-            )}
-
-            {connectionMode !== 'DEMO_SAFE' && gatewayRuntime && (
-              <View style={{ marginTop: 10, padding: 10, borderRadius: 8, backgroundColor: '#0F172A', gap: 4 }}>
-                <Text style={{ fontSize: 11, fontWeight: '800', color: '#34D399' }}>
-                  {routeMode === 'CLOUD_RELAY' ? 'CLOUD RELAY ACTIVE' : 'ON-SITE DIRECT ACTIVE'} · {gatewayRuntime.gatewayId}
-                </Text>
-                <Text style={{ fontSize: 10.5, color: '#CBD5E1' }}>
-                  CPU {gatewayRuntime.cpuTempC ?? '--'}°C · Free {gatewayRuntime.memFreeMb ?? '--'} MB · SCADA ({gatewayRuntime.scadaClients}) · Mobile ({gatewayRuntime.mobileClients})
-                </Text>
-                <Text style={{ fontSize: 10.5, color: gatewayRuntime.controllerAttached ? '#34D399' : '#FBBF24' }}>
-                  USB: {gatewayRuntime.controllerAttached ? `${gatewayRuntime.usbDevices.length} Attached` : '0 USB Controllers Attached'}
-                </Text>
-                <View style={[styles.actionPairRow, { marginTop: 4 }]}>
-                  <TouchableOpacity
-                    style={[styles.crumbChip, { flex: 1, alignItems: 'center' }]}
-                    onPress={async () => {
-                      const ok = await onSendPing('Ping from Mobile Profile');
-                      setStatusMsg(ok ? 'Ping sent to Pi & SCADA.' : 'Ping failed — check gateway link.');
-                    }}
-                  >
-                    <Text style={[styles.crumbChipText, { color: '#0369A1' }]}>Ping Pi</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    style={[styles.crumbChip, { flex: 1, alignItems: 'center' }]}
-                    onPress={async () => {
-                      const res = await onScanUsb();
-                      setStatusMsg(res.message);
-                    }}
-                  >
-                    <Text style={[styles.crumbChipText, { color: '#15803D' }]}>Scan USB</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-            )}
-
-            {(errorMsg || linkNotice) && (
-              <Text style={styles.errorText}>{errorMsg || linkNotice}</Text>
-            )}
-            {statusMsg && <Text style={styles.successText}>{statusMsg}</Text>}
-
-            <TouchableOpacity
-              style={[styles.primaryDarkBtn, { marginTop: 12 }]}
-              onPress={handleSaveEdge}
-            >
-              <Wifi size={15} color="#34D399" />
-              <Text style={styles.primaryDarkBtnText}>Connect to Pi</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.secondaryOutlineBtn} onPress={handleWipe}>
-              <Text style={styles.secondaryOutlineText}>
-                Disconnect / Clear Saved IP
-              </Text>
-            </TouchableOpacity>
-          </View>
-        )}
-      </View>
+          )}
+        </View>
       )}
     </View>
   );
