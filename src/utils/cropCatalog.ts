@@ -5,15 +5,6 @@ import type {
   YieldBatchRecord,
 } from '../types/telemetry';
 
-export const STANDARD_CROP_OPTIONS: readonly string[] = [
-  'Vine Tomatoes (Campari F1)',
-  'Cherry Tomatoes',
-  'Snack Peppers & Cucumbers',
-  'Crisphead Butter Lettuce',
-  'Albion Everbearing Strawberries',
-  'Sweet Basil (Genovese)',
-];
-
 export function normalizeCropKey(rawName: unknown): string {
   const txt = String(rawName || '')
     .trim()
@@ -30,8 +21,8 @@ export function getControllerCropList(ctrl?: AttachedController | null): string[
 }
 
 /**
- * Only collapses exact case/punctuation/whitespace duplicates (never merges
- * different varieties like "Cherry Tomatoes" into "Vine Tomatoes (Campari F1)").
+ * Only collapses exact case/punctuation/whitespace duplicates against crops
+ * actually entered inside this farm. Zero preset/hardcoded crop lists.
  */
 export function canonicalizeCropName(
   rawName: string,
@@ -43,16 +34,11 @@ export function canonicalizeCropName(
     return { cropName: '', cropKey: '', matchedExisting: false };
   }
 
-  const combined = Array.from(
-    new Set([
-      ...knownPool.map((c) => c.trim()).filter(Boolean),
-      ...STANDARD_CROP_OPTIONS,
-    ])
-  );
-
-  for (const candidate of combined) {
-    if (candidate.toLowerCase() === trimmed.toLowerCase() || normalizeCropKey(candidate) === key) {
-      return { cropName: candidate, cropKey: normalizeCropKey(candidate), matchedExisting: true };
+  for (const candidate of knownPool) {
+    const cleanCand = candidate.trim();
+    if (!cleanCand) continue;
+    if (cleanCand.toLowerCase() === trimmed.toLowerCase() || normalizeCropKey(cleanCand) === key) {
+      return { cropName: cleanCand, cropKey: normalizeCropKey(cleanCand), matchedExisting: true };
     }
   }
 

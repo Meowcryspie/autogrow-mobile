@@ -35,6 +35,7 @@ import type {
   OperatorProfile,
   StandardTimeFilter,
   TelemetryHistoryPoint,
+  TelemetryMetrics,
   YieldBatchRecord,
 } from '../types/telemetry';
 import type { MobileAppRole } from '../utils/authSession';
@@ -67,6 +68,8 @@ interface TrendsHubViewProps {
   timeframe: StandardTimeFilter;
   gateways: IntelliLinkGateway[];
   telemetryHistory?: Record<string, TelemetryHistoryPoint[]>;
+  hasRealLiveTelemetry?: boolean;
+  liveMetrics?: TelemetryMetrics;
   testGeneratorEnabled?: boolean;
   onInspectFacility: (farmId: string, facilityId: string, controllerId?: string) => void;
 }
@@ -77,6 +80,8 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
   timeframe,
   gateways,
   telemetryHistory = {},
+  hasRealLiveTelemetry = false,
+  liveMetrics,
   testGeneratorEnabled = false,
   onInspectFacility,
 }) => {
@@ -87,24 +92,47 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
   const phHist = telemetryHistory.ph || [];
   const vpdHist = telemetryHistory.vpd || [];
 
-  const avgEc =
-    ecHist.length > 0
-      ? ecHist[ecHist.length - 1].value
-      : growingFacs.length > 0
-        ? growingFacs.reduce((s, fac) => s + fac.metrics.ec, 0) / growingFacs.length
-        : 2.0;
-  const avgPh =
-    phHist.length > 0
-      ? phHist[phHist.length - 1].value
-      : growingFacs.length > 0
-        ? growingFacs.reduce((s, fac) => s + fac.metrics.ph, 0) / growingFacs.length
-        : 5.85;
-  const avgVpd =
-    vpdHist.length > 0
-      ? vpdHist[vpdHist.length - 1].value
-      : growingFacs.length > 0
-        ? growingFacs.reduce((s, fac) => s + fac.metrics.vpd, 0) / growingFacs.length
-        : 1.05;
+  const isDemoFarm = activeFarm.id === 'farm-cameron-01';
+  const hasLiveTick = Boolean(
+    hasRealLiveTelemetry &&
+      liveMetrics &&
+      (liveMetrics.ec > 0 || liveMetrics.ph > 0 || liveMetrics.vpd > 0)
+  );
+  const hasTrendData = isDemoFarm || ecHist.length > 0 || hasLiveTick || growingFacs.length > 0;
+
+  const avgEc: number | null = !hasTrendData
+    ? null
+    : hasLiveTick && liveMetrics!.ec > 0
+      ? liveMetrics!.ec
+      : ecHist.length > 0
+        ? ecHist[ecHist.length - 1].value
+        : growingFacs.length > 0
+          ? growingFacs.reduce((s, fac) => s + fac.metrics.ec, 0) / growingFacs.length
+          : isDemoFarm
+            ? 2.0
+            : null;
+  const avgPh: number | null = !hasTrendData
+    ? null
+    : hasLiveTick && liveMetrics!.ph > 0
+      ? liveMetrics!.ph
+      : phHist.length > 0
+        ? phHist[phHist.length - 1].value
+        : growingFacs.length > 0
+          ? growingFacs.reduce((s, fac) => s + fac.metrics.ph, 0) / growingFacs.length
+          : isDemoFarm
+            ? 5.85
+            : null;
+  const avgVpd: number | null = !hasTrendData
+    ? null
+    : hasLiveTick && liveMetrics!.vpd > 0
+      ? liveMetrics!.vpd
+      : vpdHist.length > 0
+        ? vpdHist[vpdHist.length - 1].value
+        : growingFacs.length > 0
+          ? growingFacs.reduce((s, fac) => s + fac.metrics.vpd, 0) / growingFacs.length
+          : isDemoFarm
+            ? 1.05
+            : null;
 
   const hasAttn = activeFarm.facilities.some((f) =>
     f.controllers.some((c) => c.status === 'ATTENTION')
@@ -112,25 +140,37 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
   const ecSeries =
     ecHist.length >= 2
       ? ecHist.slice(-14).map((p) => p.value)
-      : timeframe === '24H'
-        ? [avgEc - 0.14, avgEc - 0.08, avgEc - 0.02, hasAttn ? 1.32 : avgEc + 0.09, avgEc + 0.03, avgEc - 0.04, avgEc]
-        : timeframe === '7D'
-          ? [avgEc - 0.22, hasAttn ? 1.34 : avgEc - 0.12, avgEc + 0.08, avgEc + 0.15, avgEc - 0.06, avgEc + 0.04, avgEc]
-          : [avgEc - 0.26, avgEc - 0.15, avgEc + 0.11, hasAttn ? 1.36 : avgEc + 0.18, avgEc - 0.05, avgEc + 0.06, avgEc];
+      : avgEc === null
+        ? []
+        : !isDemoFarm
+          ? [avgEc, avgEc]
+          : timeframe === '24H'
+            ? [avgEc - 0.14, avgEc - 0.08, avgEc - 0.02, hasAttn ? 1.32 : avgEc + 0.09, avgEc + 0.03, avgEc - 0.04, avgEc]
+            : timeframe === '7D'
+              ? [avgEc - 0.22, hasAttn ? 1.34 : avgEc - 0.12, avgEc + 0.08, avgEc + 0.15, avgEc - 0.06, avgEc + 0.04, avgEc]
+              : [avgEc - 0.26, avgEc - 0.15, avgEc + 0.11, hasAttn ? 1.36 : avgEc + 0.18, avgEc - 0.05, avgEc + 0.06, avgEc];
   const phSeries =
     phHist.length >= 2
       ? phHist.slice(-14).map((p) => p.value)
-      : timeframe === '24H'
-        ? [avgPh - 0.12, avgPh - 0.04, avgPh + 0.05, hasAttn ? 6.28 : avgPh + 0.12, avgPh + 0.04, avgPh - 0.02, avgPh]
-        : timeframe === '7D'
-          ? [avgPh - 0.18, avgPh - 0.05, avgPh + 0.14, hasAttn ? 6.32 : avgPh + 0.09, avgPh - 0.08, avgPh + 0.03, avgPh]
-          : [avgPh - 0.14, avgPh + 0.06, hasAttn ? 6.31 : avgPh + 0.11, avgPh - 0.09, avgPh + 0.05, avgPh + 0.02, avgPh];
+      : avgPh === null
+        ? []
+        : !isDemoFarm
+          ? [avgPh, avgPh]
+          : timeframe === '24H'
+            ? [avgPh - 0.12, avgPh - 0.04, avgPh + 0.05, hasAttn ? 6.28 : avgPh + 0.12, avgPh + 0.04, avgPh - 0.02, avgPh]
+            : timeframe === '7D'
+              ? [avgPh - 0.18, avgPh - 0.05, avgPh + 0.14, hasAttn ? 6.32 : avgPh + 0.09, avgPh - 0.08, avgPh + 0.03, avgPh]
+              : [avgPh - 0.14, avgPh + 0.06, hasAttn ? 6.31 : avgPh + 0.11, avgPh - 0.09, avgPh + 0.05, avgPh + 0.02, avgPh];
   const vpdSeries =
     vpdHist.length >= 2
       ? vpdHist.slice(-14).map((p) => p.value)
-      : timeframe === '24H'
-        ? [avgVpd - 0.18, avgVpd - 0.06, avgVpd + 0.14, avgVpd + 0.21, avgVpd + 0.09, avgVpd - 0.03, avgVpd]
-        : [avgVpd - 0.12, avgVpd + 0.08, avgVpd + 0.18, avgVpd - 0.05, avgVpd + 0.1, avgVpd + 0.02, avgVpd];
+      : avgVpd === null
+        ? []
+        : !isDemoFarm
+          ? [avgVpd, avgVpd]
+          : timeframe === '24H'
+            ? [avgVpd - 0.18, avgVpd - 0.06, avgVpd + 0.14, avgVpd + 0.21, avgVpd + 0.09, avgVpd - 0.03, avgVpd]
+            : [avgVpd - 0.12, avgVpd + 0.08, avgVpd + 0.18, avgVpd - 0.05, avgVpd + 0.1, avgVpd + 0.02, avgVpd];
 
   const timeLabels =
     ecHist.length >= 2
@@ -139,15 +179,17 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
         `${ecHist.length} SQLite pts${testGeneratorEnabled ? ' (TEST)' : ''}`,
         ecHist[ecHist.length - 1].recorded_at.slice(11, 16),
       ]
-      : timeframe === '24H'
-        ? ['00:00', '08:00', '16:00', 'Now']
-        : timeframe === '7D'
-          ? ['7d', '5d', '2d', 'Today']
-          : timeframe === '30D'
-            ? ['30d', '20d', '10d', 'Today']
-            : timeframe === '90D'
-              ? ['90d', '60d', '30d', 'Today']
-              : ['12m', '8m', '4m', 'Now'];
+      : hasLiveTick
+        ? ['Standby', 'Live Pi Stream', 'Now']
+        : timeframe === '24H'
+          ? ['00:00', '08:00', '16:00', 'Now']
+          : timeframe === '7D'
+            ? ['7d', '5d', '2d', 'Today']
+            : timeframe === '30D'
+              ? ['30d', '20d', '10d', 'Today']
+              : timeframe === '90D'
+                ? ['90d', '60d', '30d', 'Today']
+                : ['12m', '8m', '4m', 'Now'];
 
   const farmGateways = gateways.filter((g) => g.farmId === activeFarm.id);
 
@@ -171,23 +213,31 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
           <Text style={{ fontSize: 13, fontWeight: '800', color: '#111827', flex: 1, minWidth: 140 }}>
             EC Conductivity
           </Text>
-          <Text style={{ fontSize: 14, fontWeight: '900', color: '#15803D' }}>
-            {avgEc.toFixed(2)} mS/cm
+          <Text style={{ fontSize: 14, fontWeight: '900', color: avgEc !== null ? '#15803D' : '#64748B' }}>
+            {avgEc !== null ? `${avgEc.toFixed(2)} mS/cm` : '-- mS/cm'}
           </Text>
         </View>
         <Text style={styles.mutedSmall}>
           Plant Food Strength in Water · {activeFarm.name} · Target: 1.4 – 2.6 mS
         </Text>
-        <TrendSparkChartSvg
-          values={ecSeries}
-          safeMin={1.4}
-          safeMax={2.6}
-          strokeColor="#15803D"
-          bandColor="#BBF7D0"
-          labels={timeLabels}
-          decimals={2}
-          unit="mS"
-        />
+        {ecSeries.length > 0 ? (
+          <TrendSparkChartSvg
+            values={ecSeries}
+            safeMin={1.4}
+            safeMax={2.6}
+            strokeColor="#15803D"
+            bandColor="#BBF7D0"
+            labels={timeLabels}
+            decimals={2}
+            unit="mS"
+          />
+        ) : (
+          <View style={{ backgroundColor: '#F8FAFC', borderRadius: 8, padding: 12, marginTop: 6 }}>
+            <Text style={{ fontSize: 11.5, color: '#64748B', fontWeight: '600', textAlign: 'center' }}>
+              No live EC readings yet · Pair Pi / enable Test Readings in Profile to verify sensor stream.
+            </Text>
+          </View>
+        )}
       </View>
 
       <View style={styles.whiteCard}>
@@ -195,23 +245,31 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
           <Text style={{ fontSize: 13, fontWeight: '800', color: '#111827', flex: 1, minWidth: 140 }}>
             pH Acidity Drift
           </Text>
-          <Text style={{ fontSize: 14, fontWeight: '900', color: '#0284C7' }}>
-            {avgPh.toFixed(2)} pH
+          <Text style={{ fontSize: 14, fontWeight: '900', color: avgPh !== null ? '#0284C7' : '#64748B' }}>
+            {avgPh !== null ? `${avgPh.toFixed(2)} pH` : '-- pH'}
           </Text>
         </View>
         <Text style={styles.mutedSmall}>
           How easily roots absorb food · Safe Band: 5.5 – 6.2 pH
         </Text>
-        <TrendSparkChartSvg
-          values={phSeries}
-          safeMin={5.5}
-          safeMax={6.2}
-          strokeColor="#0284C7"
-          bandColor="#BAE6FD"
-          labels={timeLabels}
-          decimals={2}
-          unit="pH"
-        />
+        {phSeries.length > 0 ? (
+          <TrendSparkChartSvg
+            values={phSeries}
+            safeMin={5.5}
+            safeMax={6.2}
+            strokeColor="#0284C7"
+            bandColor="#BAE6FD"
+            labels={timeLabels}
+            decimals={2}
+            unit="pH"
+          />
+        ) : (
+          <View style={{ backgroundColor: '#F8FAFC', borderRadius: 8, padding: 12, marginTop: 6 }}>
+            <Text style={{ fontSize: 11.5, color: '#64748B', fontWeight: '600', textAlign: 'center' }}>
+              No live pH readings yet · Waiting for IntelliLink Pi telemetry.
+            </Text>
+          </View>
+        )}
       </View>
 
       <View style={styles.whiteCard}>
@@ -219,23 +277,31 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
           <Text style={{ fontSize: 13, fontWeight: '800', color: '#111827', flex: 1, minWidth: 150 }}>
             Vapor Pressure Deficit (VPD)
           </Text>
-          <Text style={{ fontSize: 14, fontWeight: '900', color: '#D97706' }}>
-            {avgVpd.toFixed(2)} kPa
+          <Text style={{ fontSize: 14, fontWeight: '900', color: avgVpd !== null ? '#D97706' : '#64748B' }}>
+            {avgVpd !== null ? `${avgVpd.toFixed(2)} kPa` : '-- kPa'}
           </Text>
         </View>
         <Text style={styles.mutedSmall}>
           How fast leaves pull water & breathe · Ideal: 0.8 – 1.2 kPa
         </Text>
-        <TrendSparkChartSvg
-          values={vpdSeries}
-          safeMin={0.8}
-          safeMax={1.2}
-          strokeColor="#D97706"
-          bandColor="#FDE68A"
-          labels={timeLabels}
-          decimals={2}
-          unit="kPa"
-        />
+        {vpdSeries.length > 0 ? (
+          <TrendSparkChartSvg
+            values={vpdSeries}
+            safeMin={0.8}
+            safeMax={1.2}
+            strokeColor="#D97706"
+            bandColor="#FDE68A"
+            labels={timeLabels}
+            decimals={2}
+            unit="kPa"
+          />
+        ) : (
+          <View style={{ backgroundColor: '#F8FAFC', borderRadius: 8, padding: 12, marginTop: 6 }}>
+            <Text style={{ fontSize: 11.5, color: '#64748B', fontWeight: '600', textAlign: 'center' }}>
+              No live VPD readings yet · Waiting for IntelliLink Pi telemetry.
+            </Text>
+          </View>
+        )}
       </View>
 
       {/* IntelliLink Connection Schematic by Physical Port (IP hidden inside Config) */}
@@ -249,6 +315,14 @@ export const TrendsHubView: React.FC<TrendsHubViewProps> = ({
         <Text style={[styles.mutedSmall, { marginBottom: 10 }]}>
           Devices attached by port on {activeFarm.name} (network IP kept inside Config)
         </Text>
+
+        {farmGateways.length === 0 && (
+          <View style={{ backgroundColor: '#F8FAFC', borderRadius: 8, padding: 12 }}>
+            <Text style={{ fontSize: 11.5, color: '#64748B', fontWeight: '600', textAlign: 'center' }}>
+              No IntelliLink gateways paired to {activeFarm.name} yet.
+            </Text>
+          </View>
+        )}
 
         {farmGateways.map((gw) => {
           const links: {
@@ -425,6 +499,17 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
       </View>
 
       {/* Per-Crop Cards: Collapsed White by Default · Tap Card to Expand & Highlight Green · Button Opens Crop Records */}
+      {displayCrops.length === 0 && (
+        <View style={[styles.whiteCard, { alignItems: 'center', paddingVertical: 20, gap: 6 }]}>
+          <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#0F172A', textAlign: 'center' }}>
+            No Crops Registered on {selectedFarm.name} Yet
+          </Text>
+          <Text style={[styles.mutedSmall, { textAlign: 'center' }]}>
+            Open Farms › Add a Facility › open Device Link › attach a controller and type any crop(s) it monitors. Your live Yield tracker will appear here automatically.
+          </Text>
+        </View>
+      )}
+
       {displayCrops.map((cropName) => {
         const comp = buildCropBatchComparison(batches, selectedFarm.id, cropName, maxDays);
         const cropBatchesPeriod = comp.batches;
@@ -432,7 +517,7 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
         const meanCropDensity =
           cropBatchesPeriod.length > 0
             ? cropBatchesPeriod.reduce((s, b) => s + b.yieldDensity, 0) / cropBatchesPeriod.length
-            : 35.0;
+            : 0;
         const avgCropGradeA =
           cropBatchesPeriod.length > 0
             ? (
@@ -444,7 +529,9 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
         const baseSeries =
           cropBatchesPeriod.length >= 2
             ? [...cropBatchesPeriod].reverse().map((b) => b.yieldDensity)
-            : [meanCropDensity * 0.88, meanCropDensity * 0.94, meanCropDensity * 0.97, meanCropDensity];
+            : cropBatchesPeriod.length === 1
+              ? [meanCropDensity, meanCropDensity]
+              : [];
         const cropLabels =
           cropBatchesPeriod.length >= 2
             ? [...cropBatchesPeriod].reverse().map((b) => b.harvestDate.slice(5))
@@ -535,20 +622,28 @@ export const YieldTabView: React.FC<YieldTabViewProps> = ({
                     </View>
                   </View>
 
-                  <Text style={styles.monoSmall}>
-                    Output Trend ({getTimeFilterLabel(timeframe)}) · Target: {targetLow}–{targetHigh} kg/m²
-                  </Text>
-                  <TrendSparkChartSvg
-                    values={baseSeries}
-                    safeMin={targetLow}
-                    safeMax={targetHigh}
-                    strokeColor="#15803D"
-                    bandColor="#BBF7D0"
-                    labels={cropLabels}
-                    decimals={1}
-                    unit="kg/m²"
-                    showAllDots
-                  />
+                  {baseSeries.length >= 2 ? (
+                    <>
+                      <Text style={styles.monoSmall}>
+                        Output Trend ({getTimeFilterLabel(timeframe)}) · Target: {targetLow}–{targetHigh} kg/m²
+                      </Text>
+                      <TrendSparkChartSvg
+                        values={baseSeries}
+                        safeMin={targetLow}
+                        safeMax={targetHigh}
+                        strokeColor="#15803D"
+                        bandColor="#BBF7D0"
+                        labels={cropLabels}
+                        decimals={1}
+                        unit="kg/m²"
+                        showAllDots
+                      />
+                    </>
+                  ) : (
+                    <Text style={styles.mutedSmall}>
+                      No harvest batches logged for {cropName} yet — open Crop Records to record your first harvest.
+                    </Text>
+                  )}
                 </View>
               )}
             </TouchableOpacity>
@@ -663,31 +758,38 @@ export const YieldCropDetailView: React.FC<YieldCropDetailViewProps> = ({
       (cy.crop_key === cropKeyTarget || cy.crop_name.toLowerCase() === cropName.toLowerCase())
   );
 
-  const cycleDaysAuto = activeCycle?.summary?.days_elapsed ?? 45;
+  const isDemoFarm = farm.id === 'farm-cameron-01';
+  const hasTelemetry =
+    isDemoFarm ||
+    Boolean(selectedFac && selectedFac.metrics.ec > 0) ||
+    Boolean(activeCycle && (activeCycle.summary?.avg_ec || 0) > 0);
+  const cycleDaysAuto = activeCycle?.summary?.days_elapsed ?? (isDemoFarm ? 45 : 1);
   const areaSqMAuto = selectedCtrl?.areaSqM || activeCycle?.area_sqm || selectedFac?.areaSqM || 200;
-  const avgEcAuto = activeCycle?.summary?.avg_ec ?? selectedFac?.metrics.ec ?? 2.2;
-  const avgPhAuto = activeCycle?.summary?.avg_ph ?? selectedFac?.metrics.ph ?? 5.8;
-  const avgVpdAuto = activeCycle?.summary?.avg_vpd ?? selectedFac?.metrics.vpd ?? 1.15;
-  const avgVwcAuto = activeCycle?.summary?.avg_vwc ?? selectedFac?.metrics.vwc ?? 64.0;
-  const avgTempAuto = activeCycle?.summary?.avg_temp_air ?? 24.0;
-  const inTargetAuto = activeCycle?.summary?.in_target_pct ?? 94.5;
-  const doseAAuto = selectedSensorInfo?.isClimateOnly ? 0 : activeCycle?.summary?.dose_a_count ?? 180;
-  const doseBAuto = selectedSensorInfo?.isClimateOnly ? 0 : activeCycle?.summary?.dose_b_count ?? 180;
-  const doseAcidAuto = selectedSensorInfo?.isClimateOnly ? 0 : activeCycle?.summary?.dose_acid_count ?? 40;
+  const avgEcAuto = activeCycle?.summary?.avg_ec ?? (selectedFac?.metrics.ec || (isDemoFarm ? 2.2 : 0));
+  const avgPhAuto = activeCycle?.summary?.avg_ph ?? (selectedFac?.metrics.ph || (isDemoFarm ? 5.8 : 0));
+  const avgVpdAuto = activeCycle?.summary?.avg_vpd ?? (selectedFac?.metrics.vpd || (isDemoFarm ? 1.15 : 0));
+  const avgVwcAuto = activeCycle?.summary?.avg_vwc ?? (selectedFac?.metrics.vwc || (isDemoFarm ? 64.0 : 0));
+  const avgTempAuto = activeCycle?.summary?.avg_temp_air ?? (hasTelemetry ? 24.0 : 0);
+  const inTargetAuto = activeCycle?.summary?.in_target_pct ?? (hasTelemetry ? 94.5 : 0);
+  const doseAAuto = selectedSensorInfo?.isClimateOnly ? 0 : activeCycle?.summary?.dose_a_count ?? (isDemoFarm ? 180 : 0);
+  const doseBAuto = selectedSensorInfo?.isClimateOnly ? 0 : activeCycle?.summary?.dose_b_count ?? (isDemoFarm ? 180 : 0);
+  const doseAcidAuto = selectedSensorInfo?.isClimateOnly ? 0 : activeCycle?.summary?.dose_acid_count ?? (isDemoFarm ? 40 : 0);
   const totalDosesAuto = selectedSensorInfo?.isClimateOnly
     ? 0
     : activeCycle?.summary?.total_doses ?? doseAAuto + doseBAuto + doseAcidAuto;
-  const targetEcAuto = activeCycle?.target_ec ?? selectedFac?.metrics.targetEc ?? 2.2;
-  const targetPhAuto = activeCycle?.target_ph ?? selectedFac?.metrics.targetPh ?? 5.8;
+  const targetEcAuto = activeCycle?.target_ec ?? (selectedFac?.metrics.targetEc || (isDemoFarm ? 2.2 : 0));
+  const targetPhAuto = activeCycle?.target_ph ?? (selectedFac?.metrics.targetPh || (isDemoFarm ? 5.8 : 0));
 
   const envSnapshot = selectedFac
-    ? selectedSensorInfo?.isClimateOnly
-      ? `Air Temp ${avgTempAuto.toFixed(1)}°C · VPD ${avgVpdAuto.toFixed(2)} kPa (${selectedCtrl?.serial}) · Misters/Fans`
-      : `EC ${avgEcAuto.toFixed(2)} · pH ${avgPhAuto.toFixed(2)} · VPD ${avgVpdAuto.toFixed(2)}${hwCtx?.climateCtrl ? ` (${hwCtx.climateCtrl.serial})` : ''} · ${totalDosesAuto} doses`
+    ? !hasTelemetry
+      ? 'No live telemetry captured yet (Connect Pi / enable Test Readings to link sensor readings)'
+      : selectedSensorInfo?.isClimateOnly
+        ? `Air Temp ${avgTempAuto.toFixed(1)}°C · VPD ${avgVpdAuto.toFixed(2)} kPa (${selectedCtrl?.serial}) · Misters/Fans`
+        : `EC ${avgEcAuto.toFixed(2)} · pH ${avgPhAuto.toFixed(2)} · VPD ${avgVpdAuto.toFixed(2)}${hwCtx?.climateCtrl ? ` (${hwCtx.climateCtrl.serial})` : ''} · ${totalDosesAuto} doses`
     : undefined;
 
   const [facilityName, setFacilityName] = useState(
-    selectedFac?.name || 'Venlo Bay 01'
+    selectedFac?.name || farm.name
   );
   const [batchCode, setBatchCode] = useState('');
   const [totalKgInput, setTotalKgInput] = useState('1200');
@@ -724,7 +826,7 @@ export const YieldCropDetailView: React.FC<YieldCropDetailViewProps> = ({
   const meanCropDensity =
     cropBatches.length > 0
       ? cropBatches.reduce((s, b) => s + b.yieldDensity, 0) / cropBatches.length
-      : 35.0;
+      : 0;
   const avgCropGradeA =
     cropBatches.length > 0
       ? (cropBatches.reduce((s, b) => s + b.gradeAPercent, 0) / cropBatches.length).toFixed(1)

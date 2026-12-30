@@ -56,7 +56,7 @@ import {
   YieldCropDetailView,
   YieldTabView,
 } from '../components/TabScreens';
-import { TIME_FILTER_OPTIONS } from '../data/farmsSeed';
+import { DEFAULT_CONTROLLER_SETTINGS, TIME_FILTER_OPTIONS } from '../data/farmsSeed';
 import { isGrowFacilityType } from '../types/telemetry';
 import type {
   ActuatorId,
@@ -93,7 +93,6 @@ export const AutogrowMobileApp: React.FC = () => {
     gateways,
     yieldBatches,
     cropCycles,
-    knownFarmCrops,
     siteTasks,
     gatewayLogs,
     historicalAlarms,
@@ -273,7 +272,7 @@ export const AutogrowMobileApp: React.FC = () => {
     setShowControllerConfig(openConfigOnEntryRef.current);
     openConfigOnEntryRef.current = false;
     setCtrlDetailTab('sensors');
-  }, [setpoint.target_ec, selectedFacility.id, selectedController.id]);
+  }, [setpoint.target_ec, selectedFacility?.id, selectedController?.id]);
 
   const [pendingPulse, setPendingPulse] = useState<{
     actuatorId: ActuatorId;
@@ -395,7 +394,7 @@ export const AutogrowMobileApp: React.FC = () => {
     setPendingPulse(null);
     const ok = await triggerActuatorPulse(actuatorId, durationSec);
     if (ok) {
-      setLastDoseMsg(`Just now (${selectedController.serial} · ${label} · ${durationSec}s)`);
+      setLastDoseMsg(`Just now (${selectedController?.serial || 'UNASSIGNED'} · ${label} · ${durationSec}s)`);
       setPulseFeedback(`Dispatched ${durationSec}s bounded pulse to ${label}`);
     } else {
       setPulseFeedback('Command rejected or Edge Server unreachable.');
@@ -405,6 +404,14 @@ export const AutogrowMobileApp: React.FC = () => {
 
   const isSuperAdmin = !authSession || authSession.role === 'superadmin';
 
+  const hasRealLiveTelemetry =
+    connectionMode === 'CONNECTED' &&
+    routeMode !== 'DEMO_SAFE' &&
+    Boolean(
+      gatewayRuntime &&
+      (gatewayRuntime.controllerAttached || gatewayRuntime.testGeneratorEnabled)
+    );
+
   const isWaitingForUsb =
     connectionMode === 'CONNECTED' &&
     routeMode !== 'DEMO_SAFE' &&
@@ -413,6 +420,13 @@ export const AutogrowMobileApp: React.FC = () => {
       !gatewayRuntime.controllerAttached &&
       !gatewayRuntime.testGeneratorEnabled
     );
+
+  const isDemoSelectedFarm = selectedFarm.id === 'farm-cameron-01';
+  const hasFacilityReadings =
+    isDemoSelectedFarm ||
+    hasRealLiveTelemetry ||
+    Boolean(selectedFacility && selectedFacility.metrics.ec > 0);
+  const isWaitingForReadings = isWaitingForUsb || !hasFacilityReadings;
 
   const statusBadgeText =
     connectionMode === 'CONNECTED'
@@ -440,7 +454,7 @@ export const AutogrowMobileApp: React.FC = () => {
         : '#FEF3C7';
 
   const getLiveSensorDisplayValue = (sensor: AttachedSensor): string => {
-    if (isWaitingForUsb) return '--';
+    if (isWaitingForReadings) return '--';
     switch (sensor.type) {
       case 'ec':
         return metrics.ec.toFixed(2);
@@ -459,9 +473,10 @@ export const AutogrowMobileApp: React.FC = () => {
     }
   };
 
-  const ctrlSettings = selectedController.settings;
-  const controllerGw =
-    gateways.find((g) => g.id === selectedController.intelliLinkId) || gateways[0];
+  const ctrlSettings = selectedController?.settings || DEFAULT_CONTROLLER_SETTINGS;
+  const controllerGw = selectedController
+    ? gateways.find((g) => g.id === selectedController.intelliLinkId) || gateways[0]
+    : gateways[0];
   const totalAlarmsBadge =
     activeAlarms.length + thresholdBreaches.length + unconfiguredAlarmDevices.length;
   const dockPanResponder = useRef(
@@ -510,6 +525,7 @@ export const AutogrowMobileApp: React.FC = () => {
   const hasScreenFilter = ['trends', 'yield', 'alarms'].includes(activeScreen);
 
   const patchCtrlSettings = (patch: Partial<ControllerSettings>) => {
+    if (!selectedFacility || !selectedController) return;
     updateControllerSettings(selectedFarm.id, selectedFacility.id, selectedController.id, {
       ...ctrlSettings,
       ...patch,
@@ -615,6 +631,8 @@ export const AutogrowMobileApp: React.FC = () => {
               timeframe={trendsTimeframe}
               gateways={gateways}
               telemetryHistory={telemetryHistory}
+              hasRealLiveTelemetry={hasRealLiveTelemetry}
+              liveMetrics={metrics}
               testGeneratorEnabled={Boolean(gatewayRuntime?.testGeneratorEnabled)}
               onInspectFacility={(farmId, facilityId, controllerId) => {
                 selectFarm(farmId);
@@ -644,7 +662,7 @@ export const AutogrowMobileApp: React.FC = () => {
           {activeScreen === 'yield_crop' && (
             <YieldCropDetailView
               farm={farms.find((f) => f.id === (yieldFarmId || farms[0]?.id)) || farms[0]}
-              cropName={activeYieldCrop || farms[0]?.facilities[0]?.crop || 'Vine Tomatoes'}
+              cropName={activeYieldCrop || farms[0]?.facilities[0]?.crop || ''}
               timeframe={yieldTimeframe}
               batches={yieldBatches}
               cropRecipes={cropRecipes}
@@ -737,7 +755,6 @@ export const AutogrowMobileApp: React.FC = () => {
               onDiscoverGateways={discoverGatewaysFromCloud}
               cloudEndpointUrl={cloudEndpointUrl}
               cropCycles={cropCycles}
-              knownFarmCrops={knownFarmCrops}
               onQuickLogYield={(cName) => {
                 setActiveYieldCrop(cName);
                 openHarvestFormOnEntryRef.current = true;
@@ -752,7 +769,6 @@ export const AutogrowMobileApp: React.FC = () => {
               farm={selectedFarm}
               facility={selectedFacility}
               gateways={gateways}
-              knownFarmCrops={knownFarmCrops}
               userRole={authSession?.role || 'superadmin'}
               onLink={(input) => {
                 const res = linkControllerToFacility(input);
@@ -763,7 +779,18 @@ export const AutogrowMobileApp: React.FC = () => {
           )}
 
           {/* ================= CONTROLLER DETAIL (CONTROLS ABOVE -> SENSORS BELOW) ================= */}
-          {activeScreen === 'controller_detail' && (
+          {activeScreen === 'controller_detail' && (!selectedFacility || !selectedController ? (
+            <View style={styles.screenGap}>
+              <View style={styles.whiteCard}>
+                <Text style={{ fontSize: 13.5, fontWeight: '800', color: '#0F172A' }}>
+                  No Controller Selected
+                </Text>
+                <Text style={[styles.mutedSmall, { marginTop: 4 }]}>
+                  Add a facility and pair a controller under Device Link to inspect live sensor readings and dosing controls.
+                </Text>
+              </View>
+            </View>
+          ) : (
             <View style={styles.screenGap}>
 
               <View style={styles.scopeBanner}>
@@ -1267,7 +1294,7 @@ export const AutogrowMobileApp: React.FC = () => {
                         color: ctrlDetailTab === 'sensors' ? '#FFFFFF' : '#475569',
                       }}
                     >
-                      Sensor Readings ({isWaitingForUsb ? '0' : selectedController.sensors.length})
+                      Sensor Readings ({isWaitingForReadings ? '0' : selectedController.sensors.length})
                     </Text>
                   </TouchableOpacity>
                   <TouchableOpacity
@@ -1508,12 +1535,14 @@ export const AutogrowMobileApp: React.FC = () => {
                     {/* ==================== LIVE SENSOR READINGS FROM INTELLILINK ==================== */}
                     <View>
                       <Text style={styles.sectionHeading}>
-                        Sensor Readings ({isWaitingForUsb ? '0 USB' : selectedController.sensors.length})
+                        Sensor Readings ({isWaitingForReadings ? '0 Live' : selectedController.sensors.length})
                       </Text>
                       <Text style={styles.mutedSmall}>
                         {isWaitingForUsb
                           ? `Pi ${gatewayRuntime?.gatewayId} Online · 0 USB probes attached (Plug in controller)`
-                          : `Live telemetry read via ${selectedController.intelliLinkId}`}
+                          : isWaitingForReadings
+                            ? `Standby on ${selectedController.intelliLinkId} · Waiting for live sensor readings`
+                            : `Live telemetry read via ${selectedController.intelliLinkId}`}
                       </Text>
                     </View>
 
@@ -1527,12 +1556,12 @@ export const AutogrowMobileApp: React.FC = () => {
 
                     <View style={styles.whiteCardCenter}>
                       <Text style={styles.cardUpperLabel}>PLANT FOOD STRENGTH (EC)</Text>
-                      <EcGaugeSvg ec={isWaitingForUsb ? 0 : metrics.ec} target={targetEC} lowLimit={1.4} highLimit={2.4} />
+                      <EcGaugeSvg ec={isWaitingForReadings ? 0 : metrics.ec} target={targetEC} lowLimit={1.4} highLimit={2.4} />
                       {(() => {
-                        if (isWaitingForUsb) {
+                        if (isWaitingForReadings) {
                           return (
                             <Text style={[styles.metricOkText, { color: '#B45309' }]}>
-                              -- mS/cm (Waiting for USB EC Probe)
+                              -- mS/cm (Waiting for live sensor telemetry)
                             </Text>
                           );
                         }
@@ -1554,10 +1583,10 @@ export const AutogrowMobileApp: React.FC = () => {
                           <Droplet size={13} color="#0284C7" />
                           <Text style={styles.metricTileLabel}>Water Balance (pH)</Text>
                         </View>
-                        <Text style={styles.metricTileVal}>{isWaitingForUsb ? '--' : metrics.ph.toFixed(2)}</Text>
+                        <Text style={styles.metricTileVal}>{isWaitingForReadings ? '--' : metrics.ph.toFixed(2)}</Text>
                         {(() => {
-                          if (isWaitingForUsb) {
-                            return <Text style={[styles.metricOkText, { color: '#B45309' }]}>No USB pH Probe</Text>;
+                          if (isWaitingForReadings) {
+                            return <Text style={[styles.metricOkText, { color: '#B45309' }]}>No Live pH Reading</Text>;
                           }
                           const v = getPlainMetricVerdict('ph', metrics.ph, {
                             low: ctrlSettings.phLowLimit,
@@ -1575,9 +1604,9 @@ export const AutogrowMobileApp: React.FC = () => {
                           <Thermometer size={13} color="#D97706" />
                           <Text style={styles.metricTileLabel}>Water Temp</Text>
                         </View>
-                        <Text style={styles.metricTileVal}>{isWaitingForUsb ? '--' : `${metrics.temp_water.toFixed(1)}°C`}</Text>
+                        <Text style={styles.metricTileVal}>{isWaitingForReadings ? '--' : `${metrics.temp_water.toFixed(1)}°C`}</Text>
                         {(() => {
-                          if (isWaitingForUsb) {
+                          if (isWaitingForReadings) {
                             return <Text style={[styles.metricOkText, { color: '#B45309' }]}>No Water Sensor</Text>;
                           }
                           const v = getPlainMetricVerdict('temp', metrics.temp_water);
@@ -1593,31 +1622,31 @@ export const AutogrowMobileApp: React.FC = () => {
                     <View style={styles.kpiRow3}>
                       <View style={styles.kpiCard}>
                         <Text style={styles.climateMicroLabel}>AIR TEMP</Text>
-                        <Text style={styles.climateVal}>{isWaitingForUsb ? '--' : `${metrics.temp_air.toFixed(1)}°C`}</Text>
+                        <Text style={styles.climateVal}>{isWaitingForReadings ? '--' : `${metrics.temp_air.toFixed(1)}°C`}</Text>
                       </View>
                       <View style={styles.kpiCard}>
                         <Text style={styles.climateMicroLabel}>LEAF DRINK (VPD)</Text>
                         <Text style={[styles.climateVal, { color: '#15803D' }]}>
-                          {isWaitingForUsb ? '--' : `${metrics.vpd.toFixed(2)} kPa`}
+                          {isWaitingForReadings ? '--' : `${metrics.vpd.toFixed(2)} kPa`}
                         </Text>
                       </View>
                       <View style={styles.kpiCard}>
                         <Text style={styles.climateMicroLabel}>AIR CO2</Text>
-                        <Text style={styles.climateVal}>{isWaitingForUsb ? '--' : metrics.co2}</Text>
+                        <Text style={styles.climateVal}>{isWaitingForReadings ? '--' : metrics.co2}</Text>
                       </View>
                     </View>
 
                     <View style={styles.whiteCardCenter}>
                       <Text style={styles.cardUpperLabel}>ROOT WETNESS (VWC)</Text>
-                      <Text style={styles.hugeMonoValue}>{isWaitingForUsb ? '--' : `${metrics.vwc.toFixed(1)}%`}</Text>
+                      <Text style={styles.hugeMonoValue}>{isWaitingForReadings ? '--' : `${metrics.vwc.toFixed(1)}%`}</Text>
                       <Text style={styles.metricOkText}>
-                        {isWaitingForUsb ? 'Waiting for USB probe · Optimal: 60% – 68%' : `${getPlainMetricVerdict('vwc', metrics.vwc).verdict} · Optimal: 60% – 68%`}
+                        {isWaitingForReadings ? 'Waiting for live probe · Optimal: 60% – 68%' : `${getPlainMetricVerdict('vwc', metrics.vwc).verdict} · Optimal: 60% – 68%`}
                       </Text>
                       <View style={styles.progressTrack}>
                         <View
                           style={[
                             styles.progressFill,
-                            { width: `${isWaitingForUsb ? 0 : Math.min(100, metrics.vwc)}%` },
+                            { width: `${isWaitingForReadings ? 0 : Math.min(100, metrics.vwc)}%` },
                           ]}
                         />
                       </View>
@@ -1673,7 +1702,7 @@ export const AutogrowMobileApp: React.FC = () => {
                 )}
               </View>
             </View>
-          )}
+          ))}
 
           {/* ================= TAB 4: ALARMS (ACTIVE, HISTORY & UNCONFIGURED ALERTS) ================= */}
           {activeScreen === 'alarms' && (
@@ -2026,7 +2055,7 @@ export const AutogrowMobileApp: React.FC = () => {
               </TouchableOpacity>
             </View>
             <Text style={styles.mutedSmall}>
-              Facility: {selectedFarm.name} › {selectedFacility.name}
+              Facility: {selectedFarm.name} › {selectedFacility?.name || 'No Facility Selected'}
             </Text>
 
             {isSuperAdmin && (
@@ -2083,7 +2112,7 @@ export const AutogrowMobileApp: React.FC = () => {
       <QrScannerModal
         visible={showGatewayQrModal}
         title="Pair IntelliLink Gateway"
-        subtitle={`Scan AG-GW QR or enter Pi IP to connect live to ${selectedFacility.name}.`}
+        subtitle={`Scan AG-GW QR or enter Pi IP to connect live to ${selectedFacility?.name || selectedFarm.name}.`}
         placeholder="e.g. 10.60.23.237 or AG-GW|id=intellilink-qcil0321061|lan=http://10.60.23.237:8080"
         sampleLabel="Fill Test Pi IP (10.60.23.237)"
         samplePayload="10.60.23.237"
@@ -2120,7 +2149,7 @@ export const AutogrowMobileApp: React.FC = () => {
             gatewayId: resolvedGatewayId,
             name: parsed.name || (resolvedGatewayId.startsWith('intellilink-') ? `IntelliLink ${resolvedGatewayId}` : undefined),
             farmId: selectedFarm.id,
-            facilityId: selectedFacility.id,
+            facilityId: selectedFacility?.id,
             hardwareUid: parsed.hardwareUid,
             mdnsHost: parsed.mdnsHost || `${resolvedGatewayId}.local`,
             lanUrl: activeLan,
@@ -2152,9 +2181,9 @@ export const AutogrowMobileApp: React.FC = () => {
                 <Text style={{ fontWeight: '800', color: '#111827' }}>{pendingPulse.label}</Text> (
                 {pendingPulse.actuatorId}) on{' '}
                 <Text style={{ fontWeight: '800', color: '#111827' }}>
-                  {selectedController.serial}
+                  {selectedController?.serial || 'Controller'}
                 </Text>{' '}
-                via {selectedController.intelliLinkId} for{' '}
+                via {selectedController?.intelliLinkId || 'IntelliLink'} for{' '}
                 <Text style={{ fontWeight: '800', color: '#15803D' }}>
                   {pendingPulse.durationSec}s
                 </Text>

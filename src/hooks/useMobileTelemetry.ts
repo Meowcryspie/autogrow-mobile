@@ -145,23 +145,36 @@ export interface UnconfiguredAlarmDevice {
 }
 
 function deriveControllerMetrics(
-  facility: FacilityNode,
-  controller: AttachedController
+  facility?: FacilityNode,
+  controller?: AttachedController
 ): TelemetryMetrics {
+  if (!facility || !controller) {
+    return {
+      ec: 0,
+      ph: 0,
+      vpd: 0,
+      temp_air: 0,
+      temp_water: 0,
+      co2: 0,
+      vwc: 0,
+      rootzone_pore_ec: 0,
+    };
+  }
   const findVal = (type: SensorType, fallback: number) => {
     const match = controller.sensors.find((s) => s.type === type);
     return match ? match.value : fallback;
   };
-  const ec = findVal('ec', facility.metrics.ec || 1.85);
+  const hasActiveSensors = controller.sensors.some((s) => s.value > 0);
+  const ec = findVal('ec', facility.metrics.ec || 0);
   return {
     ec,
-    ph: findVal('ph', facility.metrics.ph || 5.85),
-    vpd: findVal('vpd', facility.metrics.vpd || 1.15),
-    temp_air: controller.model === 'IntelliClimate Pro' ? 23.1 : 22.4,
-    temp_water: findVal('temp', facility.metrics.waterTemp || 20.8),
-    co2: findVal('co2', 780),
-    vwc: findVal('vwc', facility.metrics.vwc || 64.5),
-    rootzone_pore_ec: Number((ec + 0.25).toFixed(2)),
+    ph: findVal('ph', facility.metrics.ph || 0),
+    vpd: findVal('vpd', facility.metrics.vpd || 0),
+    temp_air: hasActiveSensors ? (controller.model === 'IntelliClimate Pro' ? 23.1 : 22.4) : 0,
+    temp_water: findVal('temp', facility.metrics.waterTemp || 0),
+    co2: findVal('co2', hasActiveSensors ? 780 : 0),
+    vwc: findVal('vwc', facility.metrics.vwc || 0),
+    rootzone_pore_ec: ec > 0 ? Number((ec + 0.25).toFixed(2)) : 0,
   };
 }
 
@@ -243,17 +256,19 @@ export function useMobileTelemetry() {
     [farms, selectedFarmId]
   );
 
-  const selectedFacility = useMemo(
+  const selectedFacility: FacilityNode | undefined = useMemo(
     () =>
       selectedFarm.facilities.find((fac) => fac.id === selectedFacilityId) ||
       selectedFarm.facilities[0],
     [selectedFarm, selectedFacilityId]
   );
 
-  const selectedController = useMemo(
+  const selectedController: AttachedController | undefined = useMemo(
     () =>
-      selectedFacility.controllers.find((c) => c.id === selectedControllerId) ||
-      selectedFacility.controllers[0],
+      selectedFacility
+        ? selectedFacility.controllers.find((c) => c.id === selectedControllerId) ||
+          selectedFacility.controllers[0]
+        : undefined,
     [selectedFacility, selectedControllerId]
   );
 
@@ -277,7 +292,7 @@ export function useMobileTelemetry() {
 
   useEffect(() => {
     setMetricsOverride(null);
-  }, [selectedController.id, selectedFacility.id, selectedFarm.id]);
+  }, [selectedController?.id, selectedFacility?.id, selectedFarm.id]);
 
   const metrics = metricsOverride || baseControllerMetrics;
 
@@ -296,13 +311,13 @@ export function useMobileTelemetry() {
           if (m.ec > 0 && m.ec > s.ecHighLimit) {
             reasons.push(`EC ${m.ec.toFixed(2)} > ${s.ecHighLimit.toFixed(1)} mS High Limit`);
           }
-          if (m.ph < s.phLowLimit) {
+          if (m.ph > 0 && m.ph < s.phLowLimit) {
             reasons.push(`pH ${m.ph.toFixed(2)} < ${s.phLowLimit.toFixed(1)} Low Limit`);
           }
-          if (m.ph > s.phHighLimit) {
+          if (m.ph > 0 && m.ph > s.phHighLimit) {
             reasons.push(`pH ${m.ph.toFixed(2)} > ${s.phHighLimit.toFixed(1)} High Limit`);
           }
-          if (m.temp_water > s.tempHighLimit) {
+          if (m.temp_water > 0 && m.temp_water > s.tempHighLimit) {
             reasons.push(`Temp ${m.temp_water.toFixed(1)}°C > ${s.tempHighLimit.toFixed(1)}°C Limit`);
           }
           if (reasons.length > 0 || ctrl.status === 'ATTENTION') {
@@ -324,13 +339,14 @@ export function useMobileTelemetry() {
   }, [farms]);
 
   const isControllerThresholdLocked = useMemo(() => {
+    if (!selectedController) return false;
     const s = selectedController.settings || DEFAULT_CONTROLLER_SETTINGS;
     if (!s.autoLockoutOnAlarm) return false;
     if (selectedController.status === 'ATTENTION') return true;
     const ecBreach =
       metrics.ec > 0 && (metrics.ec < s.ecLowLimit || metrics.ec > s.ecHighLimit);
-    const phBreach = metrics.ph < s.phLowLimit || metrics.ph > s.phHighLimit;
-    const tempBreach = metrics.temp_water > s.tempHighLimit;
+    const phBreach = metrics.ph > 0 && (metrics.ph < s.phLowLimit || metrics.ph > s.phHighLimit);
+    const tempBreach = metrics.temp_water > 0 && metrics.temp_water > s.tempHighLimit;
     return ecBreach || phBreach || tempBreach;
   }, [selectedController, metrics.ec, metrics.ph, metrics.temp_water]);
 
@@ -365,9 +381,9 @@ export function useMobileTelemetry() {
 
   const setpoint: ZoneSetpoint = useMemo(
     () => ({
-      zone_id: selectedFacility.zone || selectedFacility.id,
-      target_ec: selectedFacility.metrics.targetEc || 1.8,
-      target_ph: selectedFacility.metrics.targetPh || 5.8,
+      zone_id: selectedFacility?.zone || selectedFacility?.id || 'unassigned',
+      target_ec: selectedFacility?.metrics.targetEc || 0,
+      target_ph: selectedFacility?.metrics.targetPh || 0,
     }),
     [selectedFacility]
   );
@@ -401,9 +417,10 @@ export function useMobileTelemetry() {
       const firstFac = targetFarm.facilities[0];
       if (firstFac) {
         setSelectedFacilityId(firstFac.id);
-        if (firstFac.controllers[0]) {
-          setSelectedControllerId(firstFac.controllers[0].id);
-        }
+        setSelectedControllerId(firstFac.controllers[0]?.id || '');
+      } else {
+        setSelectedFacilityId('');
+        setSelectedControllerId('');
       }
     },
     [farms]
@@ -452,61 +469,33 @@ export function useMobileTelemetry() {
       }
 
       const idSuffix = Date.now().toString().slice(-4);
-      const facilityName = input.starterFacilityName?.trim() || 'Venlo Bay 01 · Main Facility';
-      const baseSlug = cleanName.split(' ')[0].replace(/[^A-Za-z0-9]/g, '') || 'Autogrow';
-      const ctrlSerial = `ID-${idSuffix}-NZ`;
+      const facilityName = input.starterFacilityName?.trim() || '';
       const gwId = `IL-PI-${idSuffix}`;
 
-      const starterFac: FacilityNode = {
-        id: `fac-${idSuffix}-1`,
-        name: facilityName,
-        type: input.template === 'starter' ? 'greenhouse' : 'headhouse',
-        zone: 'Zone 01',
-        crop: cleanCrop,
-        tileX: 1,
-        tileY: 1,
-        wTiles: 5,
-        hTiles: 3,
-        metrics: {
-          ec: 1.9,
-          targetEc: 1.9,
-          ph: 5.85,
-          targetPh: 5.85,
-          vpd: 1.05,
-          vwc: 65.0,
-          waterTemp: 20.4,
-        },
-        controllers: [
-          {
-            id: ctrlSerial,
-            label: 'Main Zone Controller',
-            model:
-              input.template === 'starter' ? 'IntelliDose Controller' : 'Autogrow EC Mini',
-            serial: ctrlSerial,
-            intelliLinkId: gwId,
-            usbPort: 'USB-1',
-            firmware: 'v5.0-Rev3',
-            wifiSSID: `${baseSlug}_SCADA`,
-            rssi: -48,
-            ipAddress: '192.168.50.21',
-            status: 'ONLINE',
-            doseCountHour: 14,
-            doseCountTotal: 80,
-            linkMode: 'DEMO_SAFE',
-            alarmConfigured: true,
-            settings: { ...DEFAULT_CONTROLLER_SETTINGS },
-            sensors: buildAutoDiscoveredSensors(
-              ctrlSerial,
-              input.template === 'starter' ? 'IntelliDose Controller' : 'Autogrow EC Mini',
-              1.9,
-              5.85,
-              1.05,
-              65.0,
-              20.4
-            ),
-          },
-        ],
-      };
+      const starterFac: FacilityNode | null = facilityName
+        ? {
+            id: `fac-${idSuffix}-1`,
+            name: facilityName,
+            type: input.template === 'starter' ? 'greenhouse' : 'headhouse',
+            zone: 'Zone 01',
+            crop: cleanCrop,
+            crops: [],
+            tileX: 1,
+            tileY: 1,
+            wTiles: 5,
+            hTiles: 3,
+            metrics: {
+              ec: 0,
+              targetEc: 0,
+              ph: 0,
+              targetPh: 0,
+              vpd: 0,
+              vwc: 0,
+              waterTemp: 0,
+            },
+            controllers: [],
+          }
+        : null;
 
       const newFarm: FarmEstate = {
         id: `farm-${idSuffix}`,
@@ -516,7 +505,7 @@ export function useMobileTelemetry() {
         crop: cleanCrop,
         visualKind: 'glasshouse',
         isActive: true,
-        facilities: [starterFac],
+        facilities: starterFac ? [starterFac] : [],
       };
 
       const newGw: IntelliLinkGateway = {
@@ -527,14 +516,15 @@ export function useMobileTelemetry() {
         firmware: 'EdgeOS v2.1.4',
         uplink: 'Ethernet LAN',
         ipAddress: '192.168.50.2',
-        status: 'ONLINE',
+        status: 'OFFLINE',
+        facilityIds: starterFac ? [starterFac.id] : [],
       };
 
       setFarms((prev) => [newFarm, ...prev]);
       setGateways((prev) => [...prev, newGw]);
       setSelectedFarmId(newFarm.id);
-      setSelectedFacilityId(starterFac.id);
-      setSelectedControllerId(ctrlSerial);
+      setSelectedFacilityId(starterFac ? starterFac.id : '');
+      setSelectedControllerId('');
       return { ok: true, farmId: newFarm.id };
     },
     [farms]
@@ -654,8 +644,7 @@ export function useMobileTelemetry() {
       }
 
       const idSuffix = Date.now().toString().slice(-4);
-      const ctrlSerial = `ID-${idSuffix}-MY`;
-      const farmGw = gateways.find((g) => g.farmId === farmId) || gateways[0];
+      const isDemoFarm = farmId === 'farm-cameron-01';
       const newFacilityBase: Omit<FacilityNode, 'tileX' | 'tileY' | 'wTiles' | 'hTiles'> = {
         id: `fac-${idSuffix}`,
         name: cleanName,
@@ -663,46 +652,26 @@ export function useMobileTelemetry() {
         zone: input.zone?.trim() || 'Zone 01',
         crop: cleanCrop,
         crops: cropsList,
-        metrics: {
-          ec: 1.85,
-          targetEc: 1.85,
-          ph: 5.82,
-          targetPh: 5.8,
-          vpd: 1.1,
-          vwc: 66.0,
-          waterTemp: 20.5,
-        },
-        controllers: [
-          {
-            id: ctrlSerial,
-            label: 'Primary Controller',
-            crop: cleanCrop,
-            crops: cropsList,
-            model: 'IntelliDose Controller',
-            serial: ctrlSerial,
-            intelliLinkId: farmGw.id,
-            usbPort: 'USB-1',
-            firmware: 'v5.0-Rev3',
-            wifiSSID: 'Autogrow_Edge_WiFi',
-            rssi: -50,
-            ipAddress: '192.168.50.30',
-            status: 'ONLINE',
-            doseCountHour: 10,
-            doseCountTotal: 40,
-            linkMode: 'DEMO_SAFE',
-            alarmConfigured: true,
-            settings: { ...DEFAULT_CONTROLLER_SETTINGS },
-            sensors: buildAutoDiscoveredSensors(
-              ctrlSerial,
-              'IntelliDose Controller',
-              1.85,
-              5.82,
-              1.1,
-              66.0,
-              20.5
-            ),
-          },
-        ],
+        metrics: isDemoFarm
+          ? {
+              ec: 1.85,
+              targetEc: 1.85,
+              ph: 5.82,
+              targetPh: 5.8,
+              vpd: 1.1,
+              vwc: 66.0,
+              waterTemp: 20.5,
+            }
+          : {
+              ec: 0,
+              targetEc: 0,
+              ph: 0,
+              targetPh: 0,
+              vpd: 0,
+              vwc: 0,
+              waterTemp: 0,
+            },
+        controllers: [],
       };
 
       setFarms((prev) =>
@@ -721,7 +690,7 @@ export function useMobileTelemetry() {
       );
       setSelectedFarmId(farmId);
       setSelectedFacilityId(newFacilityBase.id);
-      setSelectedControllerId(ctrlSerial);
+      setSelectedControllerId('');
       return { ok: true, facilityId: newFacilityBase.id };
     },
     [gateways]
@@ -777,9 +746,14 @@ export function useMobileTelemetry() {
       setFarms((prev) =>
         prev.map((f) => (f.id === farmId ? { ...f, facilities: nextFacilities } : f))
       );
-      if (selectedFacilityId === facilityId && nextFacilities[0]) {
-        setSelectedFacilityId(nextFacilities[0].id);
-        setSelectedControllerId(nextFacilities[0].controllers[0]?.id || '');
+      if (selectedFacilityId === facilityId) {
+        if (nextFacilities[0]) {
+          setSelectedFacilityId(nextFacilities[0].id);
+          setSelectedControllerId(nextFacilities[0].controllers[0]?.id || '');
+        } else {
+          setSelectedFacilityId('');
+          setSelectedControllerId('');
+        }
       }
       return { ok: true };
     },
@@ -806,7 +780,7 @@ export function useMobileTelemetry() {
       if (isGrowFacilityType(targetFac.type) && ctrlCrops.length === 0) {
         return {
           ok: false,
-          error: 'Enter the crop(s) this controller reads/controls (e.g. Vine Tomatoes).',
+          error: 'Enter the crop(s) this controller reads/controls (e.g. Kangkung, Tomato).',
         };
       }
 
@@ -863,6 +837,10 @@ export function useMobileTelemetry() {
                   controllers: nextControllers,
                 };
               }
+              const isLiveHardwareOrTest =
+                farm.id === 'farm-cameron-01' ||
+                (connectionMode === 'CONNECTED' &&
+                  Boolean(gatewayRuntime && (gatewayRuntime.controllerAttached || gatewayRuntime.testGeneratorEnabled)));
               const newCtrl: AttachedController = {
                 id: newId,
                 label: input.label?.trim() || input.model,
@@ -886,11 +864,12 @@ export function useMobileTelemetry() {
                 sensors: buildAutoDiscoveredSensors(
                   newId,
                   input.model,
-                  fac.metrics.ec || 2.0,
-                  fac.metrics.ph || 5.8,
-                  fac.metrics.vpd || 1.1,
-                  fac.metrics.vwc || 66.0,
-                  fac.metrics.waterTemp || 20.5
+                  isLiveHardwareOrTest ? fac.metrics.ec || 2.0 : 0,
+                  isLiveHardwareOrTest ? fac.metrics.ph || 5.8 : 0,
+                  isLiveHardwareOrTest ? fac.metrics.vpd || 1.1 : 0,
+                  isLiveHardwareOrTest ? fac.metrics.vwc || 66.0 : 0,
+                  isLiveHardwareOrTest ? fac.metrics.waterTemp || 20.5 : 0,
+                  !isLiveHardwareOrTest
                 ),
               };
               const nextControllers = [...fac.controllers, newCtrl];
@@ -926,6 +905,10 @@ export function useMobileTelemetry() {
         );
         const areaVal = input.areaSqM && input.areaSqM > 0 ? input.areaSqM : targetFac.areaSqM || 200;
         const todayIso = new Date().toISOString().split('T')[0];
+        const hasTelemetry =
+          targetFarm.id === 'farm-cameron-01' ||
+          (connectionMode === 'CONNECTED' &&
+            Boolean(gatewayRuntime && (gatewayRuntime.controllerAttached || gatewayRuntime.testGeneratorEnabled)));
         const nextCycles: CropCycleRecord[] = ctrlCrops.map((cName) => ({
           cycle_id: `cyc-${cleanSerial}-${normalizeCropKey(cName)}`,
           farm_id: targetFarm.id,
@@ -937,24 +920,24 @@ export function useMobileTelemetry() {
           crop_key: normalizeCropKey(cName),
           crop_name: cName,
           area_sqm: areaVal,
-          target_ec: targetFac.metrics.targetEc || 2.2,
-          target_ph: targetFac.metrics.targetPh || 5.8,
+          target_ec: targetFac.metrics.targetEc || 0,
+          target_ph: targetFac.metrics.targetPh || 0,
           started_at: todayIso,
           status: 'ACTIVE',
           summary: {
             days_elapsed: 1,
-            avg_ec: targetFac.metrics.ec,
-            avg_ph: targetFac.metrics.ph,
-            avg_vpd: targetFac.metrics.vpd,
-            avg_vwc: targetFac.metrics.vwc,
-            avg_temp_air: 24.0,
-            in_target_pct: 95.0,
+            avg_ec: hasTelemetry ? targetFac.metrics.ec : 0,
+            avg_ph: hasTelemetry ? targetFac.metrics.ph : 0,
+            avg_vpd: hasTelemetry ? targetFac.metrics.vpd : 0,
+            avg_vwc: hasTelemetry ? targetFac.metrics.vwc : 0,
+            avg_temp_air: hasTelemetry ? 24.0 : 0,
+            in_target_pct: hasTelemetry ? 95.0 : 0,
             dose_a_count: 0,
             dose_b_count: 0,
             dose_acid_count: 0,
             total_doses: 0,
-            target_ec: targetFac.metrics.targetEc || 2.2,
-            target_ph: targetFac.metrics.targetPh || 5.8,
+            target_ec: targetFac.metrics.targetEc || 0,
+            target_ph: targetFac.metrics.targetPh || 0,
           },
         }));
         setCropCycles((prev) => {
@@ -1046,6 +1029,10 @@ export function useMobileTelemetry() {
         const hwCtx = resolveControllerHardwareContext(targetFarm, targetFac, targetCtrl);
         const areaVal = updates.areaSqM && updates.areaSqM > 0 ? updates.areaSqM : targetCtrl.areaSqM || targetFac.areaSqM || 200;
         const todayIso = new Date().toISOString().split('T')[0];
+        const hasTelemetry =
+          targetFarm.id === 'farm-cameron-01' ||
+          (connectionMode === 'CONNECTED' &&
+            Boolean(gatewayRuntime && (gatewayRuntime.controllerAttached || gatewayRuntime.testGeneratorEnabled)));
         const nextCycles: CropCycleRecord[] = ctrlCrops.map((cName) => ({
           cycle_id: `cyc-${targetCtrl.serial}-${normalizeCropKey(cName)}`,
           farm_id: targetFarm.id,
@@ -1057,24 +1044,24 @@ export function useMobileTelemetry() {
           crop_key: normalizeCropKey(cName),
           crop_name: cName,
           area_sqm: areaVal,
-          target_ec: targetFac.metrics.targetEc || 2.2,
-          target_ph: targetFac.metrics.targetPh || 5.8,
+          target_ec: targetFac.metrics.targetEc || 0,
+          target_ph: targetFac.metrics.targetPh || 0,
           started_at: todayIso,
           status: 'ACTIVE',
           summary: {
             days_elapsed: 1,
-            avg_ec: targetFac.metrics.ec,
-            avg_ph: targetFac.metrics.ph,
-            avg_vpd: targetFac.metrics.vpd,
-            avg_vwc: targetFac.metrics.vwc,
-            avg_temp_air: 24.0,
-            in_target_pct: 95.0,
+            avg_ec: hasTelemetry ? targetFac.metrics.ec : 0,
+            avg_ph: hasTelemetry ? targetFac.metrics.ph : 0,
+            avg_vpd: hasTelemetry ? targetFac.metrics.vpd : 0,
+            avg_vwc: hasTelemetry ? targetFac.metrics.vwc : 0,
+            avg_temp_air: hasTelemetry ? 24.0 : 0,
+            in_target_pct: hasTelemetry ? 95.0 : 0,
             dose_a_count: 0,
             dose_b_count: 0,
             dose_acid_count: 0,
             total_doses: 0,
-            target_ec: targetFac.metrics.targetEc || 2.2,
-            target_ph: targetFac.metrics.targetPh || 5.8,
+            target_ec: targetFac.metrics.targetEc || 0,
+            target_ph: targetFac.metrics.targetPh || 0,
           },
         }));
         setCropCycles((prev) => {
@@ -1874,14 +1861,14 @@ export function useMobileTelemetry() {
               if (data.metrics && Object.keys(data.metrics).length > 0) {
                 setMetricsOverride((prev) => {
                   const base = prev || {
-                    ec: 1.85,
-                    ph: 5.85,
-                    vpd: 1.15,
-                    temp_air: 22.4,
-                    temp_water: 21.4,
-                    co2: 780,
-                    vwc: 64.5,
-                    rootzone_pore_ec: 2.1,
+                    ec: 0,
+                    ph: 0,
+                    vpd: 0,
+                    temp_air: 0,
+                    temp_water: 0,
+                    co2: 0,
+                    vwc: 0,
+                    rootzone_pore_ec: 0,
                   };
                   return {
                     ec: typeof data.metrics.ec === 'number' ? data.metrics.ec : base.ec,
@@ -2115,9 +2102,9 @@ export function useMobileTelemetry() {
     const payload = {
       command_id: generateCommandUuid(),
       farm_id: selectedFarm.id,
-      zone_id: selectedFacility.zone || selectedFacility.id,
-      controller_serial: selectedController.serial,
-      intelli_link_id: selectedController.intelliLinkId,
+      zone_id: selectedFacility?.zone || selectedFacility?.id || 'zone-1',
+      controller_serial: selectedController?.serial || 'UNASSIGNED',
+      intelli_link_id: selectedController?.intelliLinkId || activeGateway?.id || 'IL-PI-01',
       actuator_id: actuatorId,
       action: 'RUN_TIMED',
       duration_sec: safeSeconds,
@@ -2163,8 +2150,8 @@ export function useMobileTelemetry() {
           timeframe: '24H',
           timestamp: 'Just now',
           farmName: target.farm_name || selectedFarm.name,
-          facilityName: selectedFacility.name,
-          controllerSerial: target.controller_serial || selectedController.serial,
+          facilityName: selectedFacility?.name || selectedFarm.name,
+          controllerSerial: target.controller_serial || selectedController?.serial || 'UNASSIGNED',
           reason: target.message,
           duration: 'Active until ack',
           resolution: 'ACKNOWLEDGED',
